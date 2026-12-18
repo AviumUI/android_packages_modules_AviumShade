@@ -1,0 +1,89 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "97775442_0aaeab93",
+        "filename": "src/org/avium/systemui/shade/qs/AviumQs2DEditMode.kt",
+        "patchSetId": 2
+      },
+      "lineNbr": 357,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-18T09:42:29Z",
+      "side": 1,
+      "message": "LaunchedEffect(reconciledItems, draggingKey) 内部判断了 cornerResizingKey \u003d\u003d null，但未将 cornerResizingKey 加入 key 列表。若在缩放期间 reconciledItems 发生变化而被跳过，结束缩放（cornerResizingKey 归 null）且未触发新的 reconciledItems 变更时，workingItems 将保持过期状态。请补充为 LaunchedEffect(reconciledItems, draggingKey, cornerResizingKey)。",
+      "revId": "511a6342e57ac0421ce30b360a3b9c8b08c5ba1c",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "46ed0b84_e7d76ffb",
+        "filename": "src/org/avium/systemui/shade/qs/AviumQs2DEditMode.kt",
+        "patchSetId": 2
+      },
+      "lineNbr": 832,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-18T09:42:29Z",
+      "side": 1,
+      "message": "跨页拖拽缺陷：dragGestureModifier 的 pointerInput(item.stableKey) 位于 HorizontalPager 的单页 pageItems.forEach 子树中。当用户将磁贴拖到边缘触发自动翻页至下一页后，首次 onDrag 调用 reorderDraggedToCardCenter 会将当前元素从 packedPages[oldPage] 移入 packedPages[newPage]，导致原页的 key(item.stableKey) 立即被 dispose，其 pointerInput 协程抛出 CancellationException，detectDragGesturesAfterLongPress 会立刻回调 onDragCancel -\u003e finishDrag，在手指尚未抬起时强制提前结束拖拽并落位（连续跨越超过 beyondViewportPageCount\u003d1 页时同样会因原页回收而中断）。建议将活动拖拽的手势追踪（或拖拽态浮层）提升到 HorizontalPager 外层容器，避免跨页重排销毁正在接收事件流的 pointerInput。",
+      "revId": "511a6342e57ac0421ce30b360a3b9c8b08c5ba1c",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "a319abf0_a764e971",
+        "filename": "src/org/avium/systemui/shade/qs/AviumQs2DEditMode.kt",
+        "patchSetId": 2
+      },
+      "lineNbr": 1306,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-18T09:42:29Z",
+      "side": 1,
+      "message": "缩放状态机锁死缺陷：rightArcDragModifier 缺少 try/finally 清理逻辑（且无 DisposableEffect 兜底）。在手指按住并跨越阈值时，第 1387 行 currentOnLiveSnap(curSnappedIcon) 会立即修改 workingItems 触发 pack2DCells 重排；若该 1x1 磁贴位于页末且放大为 2x1 后被挤到下一页（或中途因约束变化导致 pointerInput 取消），当前页节点被 dispose，awaitPointerEvent() 抛出 CancellationException 直接退出：1）currentOnStretchChange(false, 0) 永不执行，cornerResizingKey 永久卡在非空值，导致第 595 行 HorizontalPager 的 userScrollEnabled 永久为 false（无法翻页）、第 357 行 reconciledItems 同步永久被阻塞；2）currentOnCommit 永不执行，缩放结果丢失。请在 awaitEachGesture 内用 try/finally（并在组件 dispose 时清理）确保重置 isArcDragging / pullBlurProgress / cornerResizingKey，并在 curSnappedIcon !\u003d initialIcon 时提交已吸附的新尺寸。",
+      "revId": "511a6342e57ac0421ce30b360a3b9c8b08c5ba1c",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "565dec07_8255d408",
+        "filename": "src/org/avium/systemui/shade/qs/AviumQs2DEditMode.kt",
+        "patchSetId": 2
+      },
+      "lineNbr": 1594,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-18T09:42:29Z",
+      "side": 1,
+      "message": "与普通磁贴相同，cornerDragModifier 缺少 try/finally 及 dispose 清理。当用户按住缩放组件（如页末 2x1 亮度/音量放大为 4x1 或 1x2，或 2x2 媒体放大为 4x2）并在第 1693 行触发 currentOnLiveSnap 导致组件溢出到下一页（或 pointerInput 中途取消）时，节点 dispose 会中断 awaitPointerEvent()，导致 cornerResizingKey 永久残留非空、HorizontalPager 翻页锁死且 currentOnCommit(curCols, curRows) 未持久化。请补充 try/finally 与清理/提交逻辑。",
+      "revId": "511a6342e57ac0421ce30b360a3b9c8b08c5ba1c",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "15c4387c_ab9255b8",
+        "filename": "src/org/avium/systemui/shade/qs/AviumQsWidgets.kt",
+        "patchSetId": 2
+      },
+      "lineNbr": 1046,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-18T09:42:29Z",
+      "side": 1,
+      "message": "AviumModularSliderTile 的 finally 块仅取消了 activeIconPress，未处理 locked \u003d\u003d true 时协程被取消（例如拖拽期间发生旋转/折叠/DPI 变化导致 pointerInput(isVertical, iconButtonSizePx, iconHitRadiusPx) 重启，或 event.changes 为空跳出循环）的情况。若未重置 isDragging \u003d false 并调用 currentOnDragEnd(currentF)，对 AviumQsBrightnessTile 而言 viewModel.setIsDragging(true) 开启的 showMirror 状态将无法恢复，且 LaunchedEffect(fraction, isDragging) 会持续跳过外部数值同步。建议在正常抬手分支将 locked 置 false，并在 finally 中检查 if (locked) { isDragging \u003d false; currentOnDragEnd(currentF) }。",
+      "revId": "511a6342e57ac0421ce30b360a3b9c8b08c5ba1c",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
