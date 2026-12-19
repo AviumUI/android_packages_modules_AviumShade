@@ -1,0 +1,55 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "73bffefc_81a8e737",
+        "filename": "src/org/avium/systemui/shade/qs/AviumQs2DEditMode.kt",
+        "patchSetId": 5
+      },
+      "lineNbr": 607,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-19T05:20:29Z",
+      "side": 1,
+      "message": "`.pointerInput(Unit)` 永久捕获了首次组合时的局部函数 `reorderDraggedToCardCenter` 和 `finishDrag`，它们闭包引用了非 `State` 的 `columns`、`maxRowsPerPage`、`tileHeightPx`、`spacingPx`、`dropOutMarginPx` 以及 `onEditAction`。编辑模式下若发生屏幕旋转或折叠屏展开/折叠（导致 `columns` 或 `maxRowsPerPage` 变化），后续拖拽会继续按旧行列数执行 `pack2DCells` 计算落位，导致重排错乱。建议用 `rememberUpdatedState` 包装 `reorderDraggedToCardCenter` 与 `finishDrag`（或将上述参数也纳入 `rememberUpdatedState`）。",
+      "revId": "685d74655f7de7d7b8805ba0d75710daf8285b3f",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8d49c1e4_6ba14a1e",
+        "filename": "src/org/avium/systemui/shade/qs/AviumQs2DEditMode.kt",
+        "patchSetId": 5
+      },
+      "lineNbr": 970,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-19T05:20:29Z",
+      "side": 1,
+      "message": "`pageCellBounds` 的写入被包在 `if (!isDragging \u0026\u0026 !isDropFlying \u0026\u0026 !isCornerResizing)` 中，会导致命中框永久缺失或陈旧：\n1) 缩放场景：拖拽磁贴/组件缩放把手至新尺寸并等待弹簧收敛后松手，`isCornerResizing` 由 `true` 变为 `false` 时布局尺寸/位置已不再变化，`onGloballyPositioned` 不会再次触发，`pageCellBounds` 永久停留在缩放前的旧 `Rect`，后续长按新扩展区域无响应，长按旧区域则会命中错误磁贴。\n2) 跨页/同页拖拽场景：磁贴移入目标页时处于 `isDragging \u003d\u003d true`，首次 `onGloballyPositioned` 被跳过（原页的 `DisposableEffect` 同时删掉了旧项）；松手后若落位阶段 `isDropFlying \u003d\u003d true`，落位动画仅驱动后续 `.graphicsLayer` 而不触发布局，动画结束 `isDropFlying` 归 `false` 后同样不会再触发 `onGloballyPositioned`，导致该磁贴在目标页永久缺失 `pageCellBounds` 无法再次长按拖动。\n由于 `.onGloballyPositioned` 位于 `.graphicsLayer` 之前，其坐标始终反映真实布局槽位而非悬浮拖拽偏移，应无条件更新 `pageCellBounds`（或像 `AviumQsWidgets.kt` 一样缓存 `LayoutCoordinates` 并在 `onDragStart` 按需读取 `boundsInRoot()`）。",
+      "revId": "685d74655f7de7d7b8805ba0d75710daf8285b3f",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "dcbf3369_8425fb64",
+        "filename": "src/org/avium/systemui/shade/qs/AviumShadeHeader.kt",
+        "patchSetId": 5
+      },
+      "lineNbr": 332,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-19T05:20:29Z",
+      "side": 1,
+      "message": "`icon.drawable.toBitmap().asImageBitmap()` 直接在组合体中无 `remember` 调用，每次重组都会重复创建新的 `Bitmap` 并临时修改 `drawable.bounds`；且若 `Drawable` 的 `intrinsicWidth \u003c\u003d 0` 或 `intrinsicHeight \u003c\u003d 0`，无参 `toBitmap()` 会直接抛出 `IllegalArgumentException`。建议改用 SystemUI 现成的 `com.android.systemui.common.ui.compose.Icon(icon \u003d model.icon, ...)` 或 `rememberDrawablePainter(icon.drawable)`。",
+      "revId": "685d74655f7de7d7b8805ba0d75710daf8285b3f",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
