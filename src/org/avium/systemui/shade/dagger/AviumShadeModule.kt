@@ -18,6 +18,7 @@ package org.avium.systemui.shade.dagger
 
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import com.android.internal.jank.InteractionJankMonitor
 import com.android.systemui.CoreStartable
 import com.android.systemui.animation.DialogTransitionAnimator
@@ -30,6 +31,7 @@ import com.android.systemui.media.dialog.MediaOutputDialogManager
 import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.notification.domain.interactor.ActiveNotificationsInteractor
 import com.android.systemui.statusbar.phone.SystemUIDialogFactory
 import com.android.systemui.statusbar.policy.DeviceProvisionedController
 import com.android.systemui.volume.VolumeDialogControllerImpl
@@ -39,7 +41,9 @@ import dagger.multibindings.ClassKey
 import dagger.multibindings.IntoMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /** Holds SystemUI singletons & live tile visibility state shared inside AviumShade. */
 internal object AviumShadeDialogServices {
@@ -50,6 +54,13 @@ internal object AviumShadeDialogServices {
     @Volatile var activityStarter: ActivityStarter? = null
     @Volatile var deviceProvisionedController: DeviceProvisionedController? = null
     @Volatile var falsingInteractor: FalsingInteractor? = null
+    @Volatile var activeNotificationsInteractor: ActiveNotificationsInteractor? = null
+
+    val hasClearableNotificationsFlow: Flow<Boolean>
+        get() = activeNotificationsInteractor?.hasClearableNotifications ?: flowOf(false)
+
+    val hasNonClearableSilentNotificationsFlow: Flow<Boolean>
+        get() = activeNotificationsInteractor?.hasNonClearableSilentNotifications ?: flowOf(false)
 
     private val visibleVolumeTileCount = AtomicInteger(0)
     val volumeTileVisibleFlow = MutableStateFlow(false)
@@ -64,7 +75,11 @@ internal object AviumShadeDialogServices {
         volumeTileVisibleFlow.value = next > 0
     }
 
-    fun startShadeSettings(expandable: Expandable) {
+    private fun launchSettingsAction(
+        action: String,
+        expandable: Expandable,
+        cujType: Int,
+    ) {
         val launch: () -> Unit = {
             val starter = activityStarter
             val provisioned = deviceProvisionedController?.isCurrentUserSetup ?: true
@@ -73,12 +88,9 @@ internal object AviumShadeDialogServices {
                     starter.postQSRunnableDismissingKeyguard {}
                 } else {
                     starter.startActivity(
-                        Intent("com.android.settings.SHADE_SETTINGS")
-                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                        Intent(action).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
                         /* dismissShade= */ true,
-                        expandable.activityTransitionController(
-                            InteractionJankMonitor.CUJ_SHADE_APP_LAUNCH_FROM_SETTINGS_BUTTON
-                        ),
+                        expandable.activityTransitionController(cujType),
                     )
                 }
             }
@@ -89,6 +101,30 @@ internal object AviumShadeDialogServices {
         } else {
             launch()
         }
+    }
+
+    fun startShadeSettings(expandable: Expandable) {
+        launchSettingsAction(
+            action = "com.android.settings.SHADE_SETTINGS",
+            expandable = expandable,
+            cujType = InteractionJankMonitor.CUJ_SHADE_APP_LAUNCH_FROM_SETTINGS_BUTTON,
+        )
+    }
+
+    fun startNotificationSettings(expandable: Expandable) {
+        launchSettingsAction(
+            action = Settings.ACTION_NOTIFICATION_SETTINGS,
+            expandable = expandable,
+            cujType = InteractionJankMonitor.CUJ_SHADE_APP_LAUNCH_FROM_HISTORY_BUTTON,
+        )
+    }
+
+    fun startNotificationHistory(expandable: Expandable) {
+        launchSettingsAction(
+            action = Settings.ACTION_NOTIFICATION_HISTORY,
+            expandable = expandable,
+            cujType = InteractionJankMonitor.CUJ_SHADE_APP_LAUNCH_FROM_HISTORY_BUTTON,
+        )
     }
 }
 
@@ -105,6 +141,7 @@ constructor(
     private val activityStarter: ActivityStarter,
     private val deviceProvisionedController: DeviceProvisionedController,
     private val falsingInteractor: FalsingInteractor,
+    private val activeNotificationsInteractor: ActiveNotificationsInteractor,
 ) : CoreStartable {
     init {
         publishServices()
@@ -118,6 +155,7 @@ constructor(
         AviumShadeDialogServices.activityStarter = activityStarter
         AviumShadeDialogServices.deviceProvisionedController = deviceProvisionedController
         AviumShadeDialogServices.falsingInteractor = falsingInteractor
+        AviumShadeDialogServices.activeNotificationsInteractor = activeNotificationsInteractor
     }
 
     override fun start() {

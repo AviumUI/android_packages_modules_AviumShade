@@ -49,6 +49,8 @@ import org.avium.systemui.shade.motion.aviumChasingScrimAlpha
 import org.avium.systemui.shade.motion.createAviumQsOverPullController
 import org.avium.systemui.shade.motion.rememberAviumChasingScrimAlphaTarget
 import org.avium.systemui.shade.motion.rememberAviumWaterfallProgress
+import org.avium.systemui.shade.notifications.AviumNotificationShadeClearAllButton
+import org.avium.systemui.shade.notifications.AviumNotificationShadeHeader
 import org.avium.systemui.shade.qs.AviumCompactHeaderToolbar
 import org.avium.systemui.shade.qs.AviumEditModeExitWrapper
 import org.avium.systemui.shade.qs.AviumModular2DQsGrid
@@ -208,6 +210,32 @@ class AviumShadeProviderImpl : AviumShadeProvider {
             statusRow = statusRow,
             carrier = carrier,
             statusIcons = statusIcons,
+            modifier = modifier,
+        )
+    }
+
+    @Composable
+    override fun RenderNotificationShadeHeader(
+        carrier: @Composable () -> Unit,
+        statusIcons: @Composable () -> Unit,
+        onClockClicked: () -> Unit,
+        modifier: Modifier,
+    ) {
+        AviumNotificationShadeHeader(
+            carrier = carrier,
+            statusIcons = statusIcons,
+            onClockClicked = onClockClicked,
+            modifier = modifier,
+        )
+    }
+
+    @Composable
+    override fun RenderNotificationShadeClearAllButton(
+        onClearAll: (hideSilentSection: Boolean) -> Unit,
+        modifier: Modifier,
+    ) {
+        AviumNotificationShadeClearAllButton(
+            onClearAll = onClearAll,
             modifier = modifier,
         )
     }
