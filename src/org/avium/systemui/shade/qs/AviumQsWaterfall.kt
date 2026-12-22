@@ -18,8 +18,10 @@ package org.avium.systemui.shade.qs
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -44,63 +46,53 @@ internal fun Modifier.aviumQsWaterfallRow(
 ): Modifier {
     if (progressProvider == null) return this
 
-    val entryTravelDp = 110f
-    val stretchDp = remember(rowIndex) { 26f + rowIndex * 18f + rowIndex * rowIndex * 1.4f }
-    val enterDelayNanos = remember(rowIndex) { rowIndex.coerceAtMost(8) * 14_000_000L }
-    val exitDelayNanos = remember(rowIndex) { rowIndex.coerceAtMost(8) * 8_000_000L }
+    // Read dynamic rowIndex & minScale via rememberUpdatedState so portrait <-> landscape
+    // rotations never cancel/recreate the physics coroutine asynchronously across rows.
+    val currentRowIndex by rememberUpdatedState(rowIndex.coerceIn(0, 8))
+    val currentMinScale by rememberUpdatedState(minScale)
 
-    fun targetYAndAlpha(raw: Float): Pair<Float, Float> {
+    fun entryTravelFor(r: Int): Float = if (r == 0) 48f else 110f
+
+    fun stretchFor(r: Int): Float = 26f + r * 18f + r * r * 1.4f
+
+    fun enterDelayFor(r: Int): Long = r.coerceAtMost(8) * 14_000_000L
+
+    fun exitDelayFor(r: Int): Long = r.coerceAtMost(8) * 8_000_000L
+
+    fun recoilStiffnessFor(r: Int): Float =
+        when (r) {
+            0 -> 215f
+            1 -> 185f
+            2 -> 158f
+            3 -> 135f
+            4 -> 115f
+            5 -> 98f
+            6 -> 84f
+            7 -> 74f
+            else -> 66f
+        }
+
+    fun targetYAndAlpha(raw: Float, r: Int): Pair<Float, Float> {
+        val travel = entryTravelFor(r)
         if (raw <= 0.001f) {
-            return -entryTravelDp to 0f
+            return -travel to 0f
         }
         if (raw >= 1f) {
             val over = raw - 1f
             val resistanceScale = 1.35f
             val damped = resistanceScale * (1f - exp(-over / resistanceScale))
-            return (damped * stretchDp) to 1f
+            return (damped * stretchFor(r)) to 1f
         }
         val liftFraction = (1f - raw).coerceIn(0f, 1f)
-        return (-liftFraction * (110f + rowIndex * 14f)) to 1f
+        return (-liftFraction * (travel + r * 14f)) to 1f
     }
 
-    val initialPair = remember(rowIndex) { targetYAndAlpha(progressProvider()) }
-    val yDpPos = remember(rowIndex) { mutableFloatStateOf(initialPair.first) }
-    val alphaPos = remember(rowIndex) { mutableFloatStateOf(initialPair.second) }
-    val scalePos = remember(rowIndex) { mutableFloatStateOf(if (initialPair.second > 0.5f) 1f else minScale) }
+    val initialPair = remember { targetYAndAlpha(progressProvider(), rowIndex.coerceIn(0, 8)) }
+    val yDpPos = remember { mutableFloatStateOf(initialPair.first) }
+    val alphaPos = remember { mutableFloatStateOf(initialPair.second) }
+    val scalePos = remember { mutableFloatStateOf(if (initialPair.second > 0.5f) 1f else minScale) }
 
-    val whipDownStiffness = remember(rowIndex) { (310f - rowIndex * 8f).coerceAtLeast(250f) }
-    val recoilStiffness =
-        remember(rowIndex) {
-            when (rowIndex) {
-                0 -> 215f
-                1 -> 185f
-                2 -> 158f
-                3 -> 135f
-                4 -> 115f
-                5 -> 98f
-                6 -> 84f
-                7 -> 74f
-                else -> 66f
-            }
-        }
-    val dismissYStiffness = remember(rowIndex) { (230f - rowIndex * 10f).coerceAtLeast(165f) }
-
-    val scaleInStiffness = remember(rowIndex) { (300f - rowIndex * 8f).coerceAtLeast(240f) }
-    val scaleOutStiffness = remember(rowIndex) { (245f - rowIndex * 8f).coerceAtLeast(185f) }
-
-    val alphaInStiffness = remember(rowIndex) { (320f - rowIndex * 10f).coerceAtLeast(240f) }
-    val alphaOutStiffness = remember(rowIndex) { (285f - rowIndex * 10f).coerceAtLeast(215f) }
-
-    LaunchedEffect(
-        progressProvider,
-        stretchDp,
-        minScale,
-        enterDelayNanos,
-        exitDelayNanos,
-        whipDownStiffness,
-        recoilStiffness,
-        dismissYStiffness,
-    ) {
+    LaunchedEffect(progressProvider) {
         var y = yDpPos.floatValue
         var yVel = 0f
         var a = alphaPos.floatValue
@@ -112,26 +104,36 @@ internal fun Modifier.aviumQsWaterfallRow(
         var launchAfterNanos = 0L
 
         while (true) {
+            val r = currentRowIndex
+            val ms = currentMinScale
+            val entryTravelDp = entryTravelFor(r)
             val rawTarget = progressProvider()
             if (rawTarget < -0.5f) {
                 y = -entryTravelDp
                 yVel = 0f
                 a = 0f
                 aVel = 0f
-                s = minScale
+                s = ms
                 sVel = 0f
                 prevVisible = false
                 launchAfterNanos = 0L
                 if (yDpPos.floatValue != y) yDpPos.floatValue = y
                 if (alphaPos.floatValue != 0f) alphaPos.floatValue = 0f
-                if (scalePos.floatValue != minScale) scalePos.floatValue = minScale
+                if (scalePos.floatValue != ms) scalePos.floatValue = ms
                 lastNanos = 0L
                 snapshotFlow { progressProvider() }.first { it >= -0.5f }
+                // Refresh resting travel distance in case orientation changed while closed & idle.
+                val freshR = currentRowIndex
+                val freshMs = currentMinScale
+                y = -entryTravelFor(freshR)
+                s = freshMs
+                yDpPos.floatValue = y
+                scalePos.floatValue = s
                 continue
             }
 
-            val (tY, tA) = targetYAndAlpha(rawTarget)
-            val tS = if (tA > 0.5f) 1f else minScale
+            val (tY, tA) = targetYAndAlpha(rawTarget, r)
+            val tS = if (tA > 0.5f) 1f else ms
             val ySettled = abs(tY - y) <= 0.08f && abs(yVel) <= 0.25f
             val aSettled = abs(tA - a) <= 0.001f && abs(aVel) <= 0.005f
             val sSettled = abs(tS - s) <= 0.0008f && abs(sVel) <= 0.004f
@@ -157,8 +159,8 @@ internal fun Modifier.aviumQsWaterfallRow(
                     if (nextRaw < -0.5f) {
                         true
                     } else {
-                        val (nY, nA) = targetYAndAlpha(nextRaw)
-                        val nS = if (nA > 0.5f) 1f else minScale
+                        val (nY, nA) = targetYAndAlpha(nextRaw, currentRowIndex)
+                        val nS = if (nA > 0.5f) 1f else currentMinScale
                         abs(nY - y) > 0.08f || abs(nA - a) > 0.001f || abs(nS - s) > 0.0008f
                     }
                 }
@@ -166,24 +168,27 @@ internal fun Modifier.aviumQsWaterfallRow(
             }
 
             withFrameNanos { frameNanos ->
+                val liveR = currentRowIndex
+                val liveMs = currentMinScale
+                val liveTravel = entryTravelFor(liveR)
                 val frameRaw = progressProvider()
                 if (frameRaw < -0.5f) {
-                    y = -entryTravelDp
+                    y = -liveTravel
                     yVel = 0f
                     a = 0f
                     aVel = 0f
-                    s = minScale
+                    s = liveMs
                     sVel = 0f
                     prevVisible = false
                     launchAfterNanos = 0L
                     yDpPos.floatValue = y
                     alphaPos.floatValue = 0f
-                    scalePos.floatValue = minScale
+                    scalePos.floatValue = liveMs
                     lastNanos = 0L
                     return@withFrameNanos
                 }
 
-                val (liveY, liveA) = targetYAndAlpha(frameRaw)
+                val (liveY, liveA) = targetYAndAlpha(frameRaw, liveR)
                 val nowVisible = liveA > 0.5f
                 if (nowVisible != prevVisible) {
                     prevVisible = nowVisible
@@ -191,8 +196,8 @@ internal fun Modifier.aviumQsWaterfallRow(
                         (nowVisible && a > 0.02f) || (!nowVisible && a < 0.98f)
                     val delayNs =
                         if (isMidAirInterrupt) 0L
-                        else if (nowVisible) enterDelayNanos
-                        else exitDelayNanos
+                        else if (nowVisible) enterDelayFor(liveR)
+                        else exitDelayFor(liveR)
                     launchAfterNanos = if (delayNs > 0L) frameNanos + delayNs else 0L
                 }
 
@@ -212,9 +217,17 @@ internal fun Modifier.aviumQsWaterfallRow(
                     }
                 }
 
-                val liveS = if (nowVisible) 1f else minScale
+                val liveS = if (nowVisible) 1f else liveMs
                 val isDismissing = !nowVisible
                 val isMovingUp = liveY < y
+                val whipDownStiffness = (310f - liveR * 8f).coerceAtLeast(250f)
+                val recoilStiffness = recoilStiffnessFor(liveR)
+                val dismissYStiffness = (230f - liveR * 10f).coerceAtLeast(165f)
+                val scaleInStiffness = (300f - liveR * 8f).coerceAtLeast(240f)
+                val scaleOutStiffness = (245f - liveR * 8f).coerceAtLeast(185f)
+                val alphaInStiffness = (320f - liveR * 10f).coerceAtLeast(240f)
+                val alphaOutStiffness = (285f - liveR * 10f).coerceAtLeast(215f)
+
                 val ky =
                     when {
                         isDismissing -> dismissYStiffness
@@ -251,7 +264,7 @@ internal fun Modifier.aviumQsWaterfallRow(
                     a += aVel * subDt
                 }
                 yDpPos.floatValue = y
-                scalePos.floatValue = s.coerceIn(minScale * 0.92f, 1.04f)
+                scalePos.floatValue = s.coerceIn(liveMs * 0.92f, 1.04f)
                 alphaPos.floatValue = a.coerceIn(0f, 1f)
             }
         }
@@ -261,9 +274,9 @@ internal fun Modifier.aviumQsWaterfallRow(
         transformOrigin = TransformOrigin.Center
         val rawNow = progressProvider()
         if (rawNow < -0.5f) {
-            scaleX = minScale
-            scaleY = minScale
-            translationY = -entryTravelDp.dp.toPx()
+            scaleX = currentMinScale
+            scaleY = currentMinScale
+            translationY = -entryTravelFor(currentRowIndex).dp.toPx()
             alpha = 0f
         } else {
             val sc = scalePos.floatValue

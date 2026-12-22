@@ -56,14 +56,20 @@ internal fun rememberAviumQsPaginationConfig(
     tileVerticalMargin: Dp,
     isQsClosedIdle: () -> Boolean,
 ): QsPaginationConfig {
-    val editorialHeaderReserve = 84.dp + verticalPadding
-    val pagerAndBottomReserve = 64.dp + navBarBottomDp + verticalPadding
-    val rowPitch = tileHeight + tileVerticalMargin
-    val availableGridHeightDp =
-        (containerHeightDp - statusBarTopDp - editorialHeaderReserve - pagerAndBottomReserve)
-            .coerceAtLeast(tileHeight * 2 + tileVerticalMargin)
+    val isPhoneLandscape = isAviumPhoneLandscape()
     val deviceMaxRows =
-        ((availableGridHeightDp + tileVerticalMargin) / rowPitch).toInt().coerceIn(3, 7)
+        if (isPhoneLandscape) {
+            // Compact phone landscape fits 3 full rows cleanly beneath the 38dp single-row header.
+            3
+        } else {
+            val editorialHeaderReserve = 84.dp + verticalPadding
+            val pagerAndBottomReserve = 64.dp + navBarBottomDp + verticalPadding
+            val rowPitch = tileHeight + tileVerticalMargin
+            val availableGridHeightDp =
+                (containerHeightDp - statusBarTopDp - editorialHeaderReserve - pagerAndBottomReserve)
+                    .coerceAtLeast(tileHeight * 2 + tileVerticalMargin)
+            ((availableGridHeightDp + tileVerticalMargin) / rowPitch).toInt().coerceIn(3, 7)
+        }
 
     return remember(deviceMaxRows, isQsClosedIdle) {
         QsPaginationConfig(

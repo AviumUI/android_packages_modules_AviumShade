@@ -17,7 +17,11 @@ import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -45,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -110,30 +115,94 @@ internal fun ContentScope.AviumModular2DQsGrid(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val columnSpacing = dimensionResource(R.dimen.qs_tile_margin_horizontal)
-    val rowSpacing = dimensionResource(R.dimen.qs_tile_margin_vertical)
-    val tileHeight = dimensionResource(R.dimen.common_tile_default_tile_height)
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val isPhoneLandscape = isAviumCompactPhoneLandscape(config.screenWidthDp, config.screenHeightDp)
+    val effectiveColumns = if (isPhoneLandscape) 8 else columns
+    val columnSpacing =
+        if (isPhoneLandscape) 10.dp else dimensionResource(R.dimen.qs_tile_margin_horizontal)
+    val rowSpacing =
+        if (isPhoneLandscape) 10.dp else dimensionResource(R.dimen.qs_tile_margin_vertical)
+    val baseTileHeight = dimensionResource(R.dimen.common_tile_default_tile_height)
+    val tileHeight =
+        if (isPhoneLandscape) {
+            val topReserve =
+                maxOf(
+                    with(density) { WindowInsets.statusBars.getTop(density).toDp() },
+                    with(density) { WindowInsets.displayCutout.getTop(density).toDp() },
+                    24.dp,
+                )
+            val bottomReserve =
+                maxOf(with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }, 12.dp)
+            // Single-row header (38dp) + gap (8dp) + pager dots & bottom breathing (22dp)
+            val availableGridH =
+                config.screenHeightDp.dp - topReserve - 38.dp - 8.dp - 22.dp - bottomReserve
+            val safeRows = maxRowsPerPage.coerceAtLeast(1)
+            ((availableGridH - rowSpacing * (safeRows - 1)) / safeRows)
+                .coerceIn(56.dp, baseTileHeight)
+        } else {
+            baseTileHeight
+        }
     val modularState = rememberAviumQsModularState(context)
     val modularPages =
-        remember(modularState, tiles, largeTiles, largeTilesSpan, columns, maxRowsPerPage) {
+        remember(modularState, tiles, largeTiles, largeTilesSpan, effectiveColumns, maxRowsPerPage) {
             val slots =
                 reconcileModularQsSlots(
                     state = modularState,
                     tiles = tiles,
                     largeTiles = largeTiles,
                     largeTilesSpan = largeTilesSpan,
-                    columns = columns,
+                    columns = effectiveColumns,
                 )
-            packModularQsPages(slots, columns, maxRowsPerPage)
+            packModularQsPages(slots, effectiveColumns, maxRowsPerPage)
         }
 
     if (modularPages.size > 1) {
         val pageCount = modularPages.size
-        val density = LocalDensity.current
-        val layoutDirection = LocalLayoutDirection.current
         val isRtl = layoutDirection == LayoutDirection.Rtl
-        val edgePadding = QuickSettingsShade.Dimensions.HorizontalPadding
-        val effectivePageSpacing = maxOf(16.dp, edgePadding)
+        val baseEdgePadding = QuickSettingsShade.Dimensions.HorizontalPadding
+        val edgeStartPadding =
+            if (isPhoneLandscape) {
+                val cutoutStart =
+                    with(density) {
+                        if (isRtl) WindowInsets.displayCutout.getRight(density, layoutDirection).toDp()
+                        else WindowInsets.displayCutout.getLeft(density, layoutDirection).toDp()
+                    }
+                val navStart =
+                    with(density) {
+                        if (isRtl) WindowInsets.navigationBars.getRight(density, layoutDirection).toDp()
+                        else WindowInsets.navigationBars.getLeft(density, layoutDirection).toDp()
+                    }
+                maxOf(
+                    if (cutoutStart > 0.dp) cutoutStart + 6.dp else 0.dp,
+                    if (navStart > 0.dp) navStart + 4.dp else 0.dp,
+                    baseEdgePadding,
+                )
+            } else {
+                baseEdgePadding
+            }
+        val edgeEndPadding =
+            if (isPhoneLandscape) {
+                val cutoutEnd =
+                    with(density) {
+                        if (isRtl) WindowInsets.displayCutout.getLeft(density, layoutDirection).toDp()
+                        else WindowInsets.displayCutout.getRight(density, layoutDirection).toDp()
+                    }
+                val navEnd =
+                    with(density) {
+                        if (isRtl) WindowInsets.navigationBars.getLeft(density, layoutDirection).toDp()
+                        else WindowInsets.navigationBars.getRight(density, layoutDirection).toDp()
+                    }
+                maxOf(
+                    if (cutoutEnd > 0.dp) cutoutEnd + 6.dp else 0.dp,
+                    if (navEnd > 0.dp) navEnd + 4.dp else 0.dp,
+                    baseEdgePadding,
+                )
+            } else {
+                baseEdgePadding
+            }
+        val effectivePageSpacing = maxOf(16.dp, maxOf(edgeStartPadding, edgeEndPadding))
         val pageGridHeight = tileHeight * maxRowsPerPage + rowSpacing * (maxRowsPerPage - 1)
         val minPageHeightPx = with(density) { pageGridHeight.roundToPx() }
         val flingVelocityThresholdPx = with(density) { 400.dp.toPx() }
@@ -375,7 +444,7 @@ internal fun ContentScope.AviumModular2DQsGrid(
                                 ) {
                                     RenderAviumModular2DPage(
                                         placedItems = pagePlaced,
-                                        columns = columns,
+                                        columns = effectiveColumns,
                                         rowHeight = tileHeight,
                                         columnSpacing = columnSpacing,
                                         rowSpacing = rowSpacing,
@@ -400,8 +469,8 @@ internal fun ContentScope.AviumModular2DQsGrid(
                     Modifier.sysuiResTag("qs_pager")
                         .fillMaxWidth()
                         .lambdaPadding(
-                            start = { -edgePadding.roundToPx() },
-                            end = { -edgePadding.roundToPx() },
+                            start = { -edgeStartPadding.roundToPx() },
+                            end = { -edgeEndPadding.roundToPx() },
                         )
                         .scrollable(
                             state = scrollableState,
@@ -412,13 +481,15 @@ internal fun ContentScope.AviumModular2DQsGrid(
                         ),
             ) { measurables, constraints ->
                 val viewportW = constraints.maxWidth
-                val edgePx = edgePadding.roundToPx()
+                val startEdgePx = edgeStartPadding.roundToPx()
+                val endEdgePx = edgeEndPadding.roundToPx()
+                val leftEdgePx = if (isRtl) endEdgePx else startEdgePx
                 val spacingPx = effectivePageSpacing.roundToPx()
-                val pageW = (viewportW - edgePx * 2).coerceAtLeast(1)
+                val pageW = (viewportW - startEdgePx - endEdgePx).coerceAtLeast(1)
                 val stride = (pageW + spacingPx).toFloat()
                 viewportWidthPxRef[0] = viewportW.toFloat()
                 pageWidthPxRef[0] = pageW.toFloat()
-                edgePxRef[0] = edgePx.toFloat()
+                edgePxRef[0] = leftEdgePx.toFloat()
                 stridePxRef[0] = stride
                 if (stride > 0f && abs(stride - lastStridePxRef[0]) > 0.5f) {
                     lastStridePxRef[0] = stride
@@ -437,9 +508,9 @@ internal fun ContentScope.AviumModular2DQsGrid(
                     )
                 layout(viewportW, height) {
                     placeables.forEach { placeable ->
-                        // Place every page at (edgePx, 0); visual + hit-test horizontal motion is
+                        // Place every page aligned to leftEdgePx; visual + hit-test motion is
                         // driven purely by graphicsLayer.translationX so swipes do zero layout.
-                        placeable.place(edgePx, 0)
+                        placeable.place(leftEdgePx, 0)
                     }
                 }
             }
@@ -448,7 +519,7 @@ internal fun ContentScope.AviumModular2DQsGrid(
             Box(
                 modifier =
                     Modifier.fillMaxWidth()
-                        .padding(top = 12.dp)
+                        .padding(top = if (isPhoneLandscape) 8.dp else 12.dp)
                         .aviumQsWaterfallRow(
                             rowIndex = (tileBaseRow + maxRowsPerPage).coerceAtMost(8),
                             progressProvider = waterfallProgress,
@@ -476,7 +547,7 @@ internal fun ContentScope.AviumModular2DQsGrid(
     } else {
         RenderAviumModular2DPage(
             placedItems = modularPages.firstOrNull().orEmpty(),
-            columns = columns,
+            columns = effectiveColumns,
             rowHeight = tileHeight,
             columnSpacing = columnSpacing,
             rowSpacing = rowSpacing,

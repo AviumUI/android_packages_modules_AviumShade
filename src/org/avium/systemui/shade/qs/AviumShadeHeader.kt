@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -75,23 +80,114 @@ import com.android.systemui.shade.shared.flag.DualShadeFlag
 import org.avium.systemui.shade.R as ShadeR
 import org.avium.systemui.shade.dagger.AviumShadeDialogServices
 
+internal fun isAviumCompactPhoneLandscape(screenWidthDp: Int, screenHeightDp: Int): Boolean =
+    screenWidthDp > screenHeightDp && screenHeightDp < 500
+
+@Composable
+internal fun isAviumPhoneLandscape(): Boolean {
+    val cfg = LocalConfiguration.current
+    return isAviumCompactPhoneLandscape(cfg.screenWidthDp, cfg.screenHeightDp)
+}
+
 /**
- * Clean 2-row full-bleed Control Center header (no date/clock):
- * Row 1: Left = Edit button, Right = Shade Settings + Settings + neutral Power buttons
- * Row 2: Left = Carrier name(s) ("SIM1 | SIM2"), Right = StatusIcons + Battery.
+ * Full-bleed Control Center header (no date/clock):
+ * - Portrait: 2 rows (Row 1: Edit left, Shade Settings + Settings + Power right;
+ *   Row 2: Carrier name(s) left, StatusIcons + Battery right).
+ * - Compact phone landscape: 1 fused 38dp row (Carrier left; StatusIcons + divider + action
+ *   buttons right; Edit button hidden since landscape editing is disabled).
  */
 @Composable
 internal fun AviumQuickSettingsHeader(
     actions: @Composable () -> Unit,
     statusRow: @Composable () -> Unit,
+    carrier: (@Composable () -> Unit)? = null,
+    statusIcons: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        actions()
-        statusRow()
+    if (carrier == null || statusIcons == null) {
+        Column(
+            modifier = modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            actions()
+            statusRow()
+        }
+        return
+    }
+
+    val isPhoneLandscape = isAviumPhoneLandscape()
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+
+    // Single stable Layout keeps `actions` (and its EditModeButtonViewModel), `carrier`, and
+    // `statusIcons` alive across portrait <-> landscape rotations with zero viewmodel re-init.
+    Layout(
+        content = {
+            Box(contentAlignment = Alignment.CenterStart) { actions() }
+            Box(contentAlignment = Alignment.CenterStart) { carrier() }
+            Box(contentAlignment = Alignment.CenterEnd) { statusIcons() }
+            Box(Modifier.width(1.dp).height(14.dp).background(dividerColor))
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val maxW = constraints.maxWidth
+        val loose = Constraints(minWidth = 0, maxWidth = maxW, minHeight = 0, maxHeight = Constraints.Infinity)
+
+        if (isPhoneLandscape) {
+            val rowH = 38.dp.roundToPx()
+            val gapPx = 10.dp.roundToPx()
+            val carrierEndGapPx = 12.dp.roundToPx()
+
+            val actionsPlaceable = measurables[0].measure(loose)
+            val statusPlaceable = measurables[2].measure(loose)
+            val dividerPlaceable = measurables[3].measure(loose)
+
+            val rightClusterW =
+                statusPlaceable.width + gapPx + dividerPlaceable.width + gapPx + actionsPlaceable.width
+            val carrierMaxW = (maxW - rightClusterW - carrierEndGapPx).coerceAtLeast(0)
+            val carrierPlaceable =
+                measurables[1].measure(
+                    Constraints(minWidth = 0, maxWidth = carrierMaxW, minHeight = 0, maxHeight = rowH)
+                )
+
+            val totalH = maxOf(rowH, actionsPlaceable.height, statusPlaceable.height, carrierPlaceable.height)
+            layout(maxW, totalH) {
+                carrierPlaceable.placeRelative(0, (totalH - carrierPlaceable.height) / 2)
+                val actionsX = (maxW - actionsPlaceable.width).coerceAtLeast(0)
+                val dividerX = (actionsX - gapPx - dividerPlaceable.width).coerceAtLeast(0)
+                val statusX = (dividerX - gapPx - statusPlaceable.width).coerceAtLeast(0)
+                statusPlaceable.placeRelative(statusX, (totalH - statusPlaceable.height) / 2)
+                dividerPlaceable.placeRelative(dividerX, (totalH - dividerPlaceable.height) / 2)
+                actionsPlaceable.placeRelative(actionsX, (totalH - actionsPlaceable.height) / 2)
+            }
+        } else {
+            val topPadPx = 8.dp.roundToPx()
+            val bottomPadPx = 6.dp.roundToPx()
+            val rowGapPx = 12.dp.roundToPx()
+            val carrierEndGapPx = 12.dp.roundToPx()
+
+            val actionsPlaceable =
+                measurables[0].measure(
+                    Constraints(minWidth = maxW, maxWidth = maxW, minHeight = 0, maxHeight = Constraints.Infinity)
+                )
+            val statusPlaceable = measurables[2].measure(loose)
+            val carrierMaxW = (maxW - statusPlaceable.width - carrierEndGapPx).coerceAtLeast(0)
+            val carrierPlaceable =
+                measurables[1].measure(
+                    Constraints(minWidth = 0, maxWidth = carrierMaxW, minHeight = 0, maxHeight = Constraints.Infinity)
+                )
+
+            val row2H = maxOf(carrierPlaceable.height, statusPlaceable.height)
+            val row2Top = topPadPx + actionsPlaceable.height + rowGapPx
+            val totalH = row2Top + row2H + bottomPadPx
+            layout(maxW, totalH) {
+                actionsPlaceable.placeRelative(0, topPadPx)
+                carrierPlaceable.placeRelative(0, row2Top + (row2H - carrierPlaceable.height) / 2)
+                statusPlaceable.placeRelative(
+                    (maxW - statusPlaceable.width).coerceAtLeast(0),
+                    row2Top + (row2H - statusPlaceable.height) / 2,
+                )
+            }
+        }
     }
 }
 
@@ -101,21 +197,28 @@ internal fun AviumCompactHeaderToolbar(
     isFullyVisible: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val isPhoneLandscape = isAviumPhoneLandscape()
     val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-    val buttonSize = 38.dp
-    val iconSize = 19.dp
+    val buttonSize = if (isPhoneLandscape) 34.dp else 38.dp
+    val iconSize = if (isPhoneLandscape) 17.dp else 19.dp
 
     Row(
-        modifier = modifier.fillMaxWidth().height(buttonSize),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier =
+            if (isPhoneLandscape) {
+                modifier.wrapContentWidth().height(buttonSize)
+            } else {
+                modifier.fillMaxWidth().height(buttonSize)
+            },
+        horizontalArrangement =
+            if (isPhoneLandscape) Arrangement.End else Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left: Circular neutral Edit button
+        // Left: Circular neutral Edit button (portrait only; disabled in phone landscape)
         val editModeButtonViewModel =
             rememberViewModel("AviumToolbar.Compact") {
                 viewModel.editModeButtonViewModelFactory.create()
             }
-        if (editModeButtonViewModel.isEditButtonVisible) {
+        if (!isPhoneLandscape && editModeButtonViewModel.isEditButtonVisible) {
             val editInteractionSource = remember { MutableInteractionSource() }
             val editLabel = stringResource(id = R.string.accessibility_quick_settings_edit)
             Tooltip(text = editLabel) { tooltipMod ->
@@ -152,7 +255,7 @@ internal fun AviumCompactHeaderToolbar(
                     }
                 }
             }
-        } else {
+        } else if (!isPhoneLandscape) {
             Box(Modifier.size(buttonSize))
         }
 

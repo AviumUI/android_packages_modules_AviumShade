@@ -71,6 +71,11 @@ import org.avium.systemui.shade.qs.removeRegularTileFromStore
  * Kept in proguard.flags so R8 preserves the no-arg constructor.
  */
 class AviumShadeProviderImpl : AviumShadeProvider {
+    override fun isCompactLandscapeControlCenter(
+        screenWidthDp: Int,
+        screenHeightDp: Int,
+    ): Boolean = org.avium.systemui.shade.qs.isAviumCompactPhoneLandscape(screenWidthDp, screenHeightDp)
+
     override fun createQsOverPullController(): AviumQsOverPullController =
         createAviumQsOverPullController()
 
@@ -195,10 +200,14 @@ class AviumShadeProviderImpl : AviumShadeProvider {
         actions: @Composable () -> Unit,
         statusRow: @Composable () -> Unit,
         modifier: Modifier,
+        carrier: (@Composable () -> Unit)?,
+        statusIcons: (@Composable () -> Unit)?,
     ) {
         AviumQuickSettingsHeader(
             actions = actions,
             statusRow = statusRow,
+            carrier = carrier,
+            statusIcons = statusIcons,
             modifier = modifier,
         )
     }
