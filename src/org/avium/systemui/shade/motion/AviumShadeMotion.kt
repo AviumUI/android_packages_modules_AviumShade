@@ -356,12 +356,13 @@ internal fun rememberAviumWaterfallProgress(
     layoutState: SceneTransitionLayoutState,
     overPullPxProvider: (() -> Float)?,
     swipeDistancePx: Float,
+    overlayKey: OverlayKey = Overlays.QuickSettingsShade,
 ): () -> Float {
-    val revealLatched = remember { booleanArrayOf(false) }
-    val midHideCaught = remember { booleanArrayOf(false) }
-    val lastTransitionRef = remember { arrayOfNulls<TransitionState.Transition>(1) }
+    val revealLatched = remember(overlayKey) { booleanArrayOf(false) }
+    val midHideCaught = remember(overlayKey) { booleanArrayOf(false) }
+    val lastTransitionRef = remember(overlayKey) { arrayOfNulls<TransitionState.Transition>(1) }
 
-    return remember(layoutState, overPullPxProvider, swipeDistancePx) {
+    return remember(layoutState, overlayKey, overPullPxProvider, swipeDistancePx) {
         {
             val overPullPx = overPullPxProvider?.invoke()?.coerceAtLeast(0f) ?: 0f
             val overP = if (swipeDistancePx > 0f) overPullPx / swipeDistancePx else 0f
@@ -369,20 +370,20 @@ internal fun rememberAviumWaterfallProgress(
                 is TransitionState.Idle -> {
                     lastTransitionRef[0] = null
                     midHideCaught[0] = false
-                    val isOpen = Overlays.QuickSettingsShade in ts.currentOverlays
+                    val isOpen = overlayKey in ts.currentOverlays
                     revealLatched[0] = isOpen
                     if (isOpen) 1f + overP * 0.85f else -1f
                 }
                 is TransitionState.Transition -> {
                     when {
-                        ts.toContent == Overlays.QuickSettingsShade -> {
+                        ts.toContent == overlayKey -> {
                             val p = ts.progress
                             if (lastTransitionRef[0] !== ts) {
                                 val prev = lastTransitionRef[0]
                                 val wasMidHide =
                                     prev != null &&
-                                        (prev.fromContent == Overlays.QuickSettingsShade ||
-                                            (prev.toContent == Overlays.QuickSettingsShade &&
+                                        (prev.fromContent == overlayKey ||
+                                            (prev.toContent == overlayKey &&
                                                 revealLatched[0]))
                                 lastTransitionRef[0] = ts
                                 midHideCaught[0] = wasMidHide
@@ -415,7 +416,7 @@ internal fun rememberAviumWaterfallProgress(
                                 }
                             }
                         }
-                        ts.fromContent == Overlays.QuickSettingsShade -> {
+                        ts.fromContent == overlayKey -> {
                             lastTransitionRef[0] = ts
                             midHideCaught[0] = false
                             val p = ts.progress
@@ -438,7 +439,7 @@ internal fun rememberAviumWaterfallProgress(
                                 }
                             }
                         }
-                        Overlays.QuickSettingsShade in ts.currentOverlays -> {
+                        overlayKey in ts.currentOverlays -> {
                             lastTransitionRef[0] = ts
                             1f + overP * 0.85f
                         }

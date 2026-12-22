@@ -34,30 +34,19 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.flow.first
 
 /**
- * ColorOS 17-inspired independent per-row real-time spring physics:
- * Uses a continuous `withFrameNanos` damped harmonic oscillator (never cancelled by high-frequency
- * touch updates!) that parks at 0% CPU via `snapshotFlow.first` once settled.
+ * Shared 120Hz ColorOS-inspired per-row waterfall spring parameters & equations used identically
+ * by both Control Center (Compose rows) and Notification Shade (Compose chrome + NSSL cards).
  */
-@Composable
-internal fun Modifier.aviumQsWaterfallRow(
-    rowIndex: Int,
-    progressProvider: (() -> Float)?,
-    minScale: Float = 0.80f,
-): Modifier {
-    if (progressProvider == null) return this
-
-    // Read dynamic rowIndex & minScale via rememberUpdatedState so portrait <-> landscape
-    // rotations never cancel/recreate the physics coroutine asynchronously across rows.
-    val currentRowIndex by rememberUpdatedState(rowIndex.coerceIn(0, 8))
-    val currentMinScale by rememberUpdatedState(minScale)
+internal object AviumWaterfallPhysics {
+    const val MAX_ROW_INDEX = 8
 
     fun entryTravelFor(r: Int): Float = if (r == 0) 48f else 110f
 
     fun stretchFor(r: Int): Float = 26f + r * 18f + r * r * 1.4f
 
-    fun enterDelayFor(r: Int): Long = r.coerceAtMost(8) * 14_000_000L
+    fun enterDelayFor(r: Int): Long = r.coerceIn(0, MAX_ROW_INDEX) * 14_000_000L
 
-    fun exitDelayFor(r: Int): Long = r.coerceAtMost(8) * 8_000_000L
+    fun exitDelayFor(r: Int): Long = r.coerceIn(0, MAX_ROW_INDEX) * 8_000_000L
 
     fun recoilStiffnessFor(r: Int): Float =
         when (r) {
@@ -72,25 +61,71 @@ internal fun Modifier.aviumQsWaterfallRow(
             else -> 66f
         }
 
-    fun targetYAndAlpha(raw: Float, r: Int): Pair<Float, Float> {
+    fun targetY(raw: Float, r: Int): Float {
         val travel = entryTravelFor(r)
         if (raw <= 0.001f) {
-            return -travel to 0f
+            return -travel
         }
         if (raw >= 1f) {
             val over = raw - 1f
             val resistanceScale = 1.35f
             val damped = resistanceScale * (1f - exp(-over / resistanceScale))
-            return (damped * stretchFor(r)) to 1f
+            return damped * stretchFor(r)
         }
         val liftFraction = (1f - raw).coerceIn(0f, 1f)
-        return (-liftFraction * (travel + r * 14f)) to 1f
+        return -liftFraction * (travel + r * 14f)
     }
 
-    val initialPair = remember { targetYAndAlpha(progressProvider(), rowIndex.coerceIn(0, 8)) }
-    val yDpPos = remember { mutableFloatStateOf(initialPair.first) }
-    val alphaPos = remember { mutableFloatStateOf(initialPair.second) }
-    val scalePos = remember { mutableFloatStateOf(if (initialPair.second > 0.5f) 1f else minScale) }
+    fun targetAlpha(raw: Float): Float = if (raw <= 0.001f) 0f else 1f
+
+    fun smoothStepAlpha(rawAlpha: Float): Float {
+        val a = ((rawAlpha - 0.05f) / 0.95f).coerceIn(0f, 1f)
+        return a * a * (3f - 2f * a)
+    }
+
+    fun isSettled(
+        y: Float,
+        yVel: Float,
+        targetY: Float,
+        a: Float,
+        aVel: Float,
+        targetA: Float,
+        s: Float,
+        sVel: Float,
+        targetS: Float,
+    ): Boolean {
+        val ySettled = abs(targetY - y) <= 0.08f && abs(yVel) <= 0.25f
+        val aSettled = abs(targetA - a) <= 0.001f && abs(aVel) <= 0.005f
+        val sSettled = abs(targetS - s) <= 0.0008f && abs(sVel) <= 0.004f
+        return ySettled && aSettled && sSettled
+    }
+}
+
+/**
+ * ColorOS 17-inspired independent per-row real-time spring physics:
+ * Uses a continuous `withFrameNanos` damped harmonic oscillator (never cancelled by high-frequency
+ * touch updates!) that parks at 0% CPU via `snapshotFlow.first` once settled.
+ */
+@Composable
+internal fun Modifier.aviumQsWaterfallRow(
+    rowIndex: Int,
+    progressProvider: (() -> Float)?,
+    minScale: Float = 0.80f,
+): Modifier {
+    if (progressProvider == null) return this
+
+    // Read dynamic rowIndex & minScale via rememberUpdatedState so portrait <-> landscape
+    // rotations never cancel/recreate the physics coroutine asynchronously across rows.
+    val currentRowIndex by rememberUpdatedState(rowIndex.coerceIn(0, AviumWaterfallPhysics.MAX_ROW_INDEX))
+    val currentMinScale by rememberUpdatedState(minScale)
+
+    val initialRow = rowIndex.coerceIn(0, AviumWaterfallPhysics.MAX_ROW_INDEX)
+    val initialRaw = remember { progressProvider() }
+    val initialY = remember { AviumWaterfallPhysics.targetY(initialRaw, initialRow) }
+    val initialA = remember { AviumWaterfallPhysics.targetAlpha(initialRaw) }
+    val yDpPos = remember { mutableFloatStateOf(initialY) }
+    val alphaPos = remember { mutableFloatStateOf(initialA) }
+    val scalePos = remember { mutableFloatStateOf(if (initialA > 0.5f) 1f else minScale) }
 
     LaunchedEffect(progressProvider) {
         var y = yDpPos.floatValue
@@ -106,7 +141,7 @@ internal fun Modifier.aviumQsWaterfallRow(
         while (true) {
             val r = currentRowIndex
             val ms = currentMinScale
-            val entryTravelDp = entryTravelFor(r)
+            val entryTravelDp = AviumWaterfallPhysics.entryTravelFor(r)
             val rawTarget = progressProvider()
             if (rawTarget < -0.5f) {
                 y = -entryTravelDp
@@ -125,19 +160,20 @@ internal fun Modifier.aviumQsWaterfallRow(
                 // Refresh resting travel distance in case orientation changed while closed & idle.
                 val freshR = currentRowIndex
                 val freshMs = currentMinScale
-                y = -entryTravelFor(freshR)
+                y = -AviumWaterfallPhysics.entryTravelFor(freshR)
                 s = freshMs
                 yDpPos.floatValue = y
                 scalePos.floatValue = s
                 continue
             }
 
-            val (tY, tA) = targetYAndAlpha(rawTarget, r)
+            val tY = AviumWaterfallPhysics.targetY(rawTarget, r)
+            val tA = AviumWaterfallPhysics.targetAlpha(rawTarget)
             val tS = if (tA > 0.5f) 1f else ms
-            val ySettled = abs(tY - y) <= 0.08f && abs(yVel) <= 0.25f
-            val aSettled = abs(tA - a) <= 0.001f && abs(aVel) <= 0.005f
-            val sSettled = abs(tS - s) <= 0.0008f && abs(sVel) <= 0.004f
-            if (ySettled && aSettled && sSettled && launchAfterNanos == 0L) {
+            if (
+                AviumWaterfallPhysics.isSettled(y, yVel, tY, a, aVel, tA, s, sVel, tS) &&
+                    launchAfterNanos == 0L
+            ) {
                 if (y != tY) {
                     y = tY
                     yDpPos.floatValue = y
@@ -159,7 +195,9 @@ internal fun Modifier.aviumQsWaterfallRow(
                     if (nextRaw < -0.5f) {
                         true
                     } else {
-                        val (nY, nA) = targetYAndAlpha(nextRaw, currentRowIndex)
+                        val nr = currentRowIndex
+                        val nY = AviumWaterfallPhysics.targetY(nextRaw, nr)
+                        val nA = AviumWaterfallPhysics.targetAlpha(nextRaw)
                         val nS = if (nA > 0.5f) 1f else currentMinScale
                         abs(nY - y) > 0.08f || abs(nA - a) > 0.001f || abs(nS - s) > 0.0008f
                     }
@@ -170,7 +208,7 @@ internal fun Modifier.aviumQsWaterfallRow(
             withFrameNanos { frameNanos ->
                 val liveR = currentRowIndex
                 val liveMs = currentMinScale
-                val liveTravel = entryTravelFor(liveR)
+                val liveTravel = AviumWaterfallPhysics.entryTravelFor(liveR)
                 val frameRaw = progressProvider()
                 if (frameRaw < -0.5f) {
                     y = -liveTravel
@@ -188,7 +226,8 @@ internal fun Modifier.aviumQsWaterfallRow(
                     return@withFrameNanos
                 }
 
-                val (liveY, liveA) = targetYAndAlpha(frameRaw, liveR)
+                val liveY = AviumWaterfallPhysics.targetY(frameRaw, liveR)
+                val liveA = AviumWaterfallPhysics.targetAlpha(frameRaw)
                 val nowVisible = liveA > 0.5f
                 if (nowVisible != prevVisible) {
                     prevVisible = nowVisible
@@ -196,8 +235,8 @@ internal fun Modifier.aviumQsWaterfallRow(
                         (nowVisible && a > 0.02f) || (!nowVisible && a < 0.98f)
                     val delayNs =
                         if (isMidAirInterrupt) 0L
-                        else if (nowVisible) enterDelayFor(liveR)
-                        else exitDelayFor(liveR)
+                        else if (nowVisible) AviumWaterfallPhysics.enterDelayFor(liveR)
+                        else AviumWaterfallPhysics.exitDelayFor(liveR)
                     launchAfterNanos = if (delayNs > 0L) frameNanos + delayNs else 0L
                 }
 
@@ -221,7 +260,7 @@ internal fun Modifier.aviumQsWaterfallRow(
                 val isDismissing = !nowVisible
                 val isMovingUp = liveY < y
                 val whipDownStiffness = (310f - liveR * 8f).coerceAtLeast(250f)
-                val recoilStiffness = recoilStiffnessFor(liveR)
+                val recoilStiffness = AviumWaterfallPhysics.recoilStiffnessFor(liveR)
                 val dismissYStiffness = (230f - liveR * 10f).coerceAtLeast(165f)
                 val scaleInStiffness = (300f - liveR * 8f).coerceAtLeast(240f)
                 val scaleOutStiffness = (245f - liveR * 8f).coerceAtLeast(185f)
@@ -276,15 +315,14 @@ internal fun Modifier.aviumQsWaterfallRow(
         if (rawNow < -0.5f) {
             scaleX = currentMinScale
             scaleY = currentMinScale
-            translationY = -entryTravelFor(currentRowIndex).dp.toPx()
+            translationY = -AviumWaterfallPhysics.entryTravelFor(currentRowIndex).dp.toPx()
             alpha = 0f
         } else {
             val sc = scalePos.floatValue
             scaleX = sc
             scaleY = sc
             translationY = yDpPos.floatValue.dp.toPx()
-            val rawA = ((alphaPos.floatValue - 0.05f) / 0.95f).coerceIn(0f, 1f)
-            alpha = rawA * rawA * (3f - 2f * rawA)
+            alpha = AviumWaterfallPhysics.smoothStepAlpha(alphaPos.floatValue)
         }
     }
 }

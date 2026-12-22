@@ -30,6 +30,7 @@ import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
 import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
 import com.android.systemui.qs.panels.ui.compose.AviumQsOverPullController
 import com.android.systemui.qs.panels.ui.compose.AviumNotificationPolicy
+import com.android.systemui.qs.panels.ui.compose.AviumNotificationWaterfallController
 import com.android.systemui.qs.panels.ui.compose.AviumShadeProvider
 import com.android.systemui.qs.panels.ui.compose.EditTileListState
 import com.android.systemui.qs.panels.ui.compose.QsModularWidgetRenderers
@@ -52,6 +53,7 @@ import org.avium.systemui.shade.motion.rememberAviumChasingScrimAlphaTarget
 import org.avium.systemui.shade.motion.rememberAviumWaterfallProgress
 import org.avium.systemui.shade.notifications.AviumNotificationShadeClearAllButton
 import org.avium.systemui.shade.notifications.AviumNotificationPolicyImpl
+import org.avium.systemui.shade.notifications.AviumNotificationWaterfallControllerImpl
 import org.avium.systemui.shade.notifications.AviumNotificationShadeHeader
 import org.avium.systemui.shade.qs.AviumCompactHeaderToolbar
 import org.avium.systemui.shade.qs.AviumEditModeExitWrapper
@@ -76,6 +78,9 @@ import org.avium.systemui.shade.qs.removeRegularTileFromStore
  */
 class AviumShadeProviderImpl : AviumShadeProvider {
     override val notificationPolicy: AviumNotificationPolicy = AviumNotificationPolicyImpl()
+
+    override val notificationWaterfallController: AviumNotificationWaterfallController =
+        AviumNotificationWaterfallControllerImpl()
 
     override fun isCompactLandscapeControlCenter(
         screenWidthDp: Int,
@@ -103,6 +108,20 @@ class AviumShadeProviderImpl : AviumShadeProvider {
         swipeDistancePx: Float,
     ): () -> Float =
         rememberAviumWaterfallProgress(layoutState, overPullPxProvider, swipeDistancePx)
+
+    @Composable
+    override fun rememberOverlayWaterfallProgress(
+        layoutState: SceneTransitionLayoutState,
+        overlayKey: OverlayKey,
+        overPullPxProvider: (() -> Float)?,
+        swipeDistancePx: Float,
+    ): () -> Float =
+        rememberAviumWaterfallProgress(
+            layoutState = layoutState,
+            overPullPxProvider = overPullPxProvider,
+            swipeDistancePx = swipeDistancePx,
+            overlayKey = overlayKey,
+        )
 
     @Composable
     override fun RenderDualShadeWindowBlur(
