@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import com.android.compose.animation.scene.OverlayKey
 import com.android.compose.animation.scene.SceneTransitionLayoutState
@@ -219,7 +220,16 @@ internal fun rememberAviumChasingScrimAlphaTarget(
 
     return remember(layoutState, overlayKey, otherOverlay) {
         {
-            when (val ts = layoutState.transitionState) {
+            val transitions = layoutState.currentTransitions
+            val activeTs: TransitionState =
+                if (transitions.isEmpty()) {
+                    layoutState.transitionState
+                } else {
+                    transitions.lastOrNull {
+                        it.fromContent == overlayKey || it.toContent == overlayKey
+                    } ?: layoutState.transitionState
+                }
+            when (val ts = activeTs) {
                 is TransitionState.Idle -> {
                     lastScrimTransitionRef[0] = null
                     scrimMidHideCaught[0] = false
@@ -289,6 +299,7 @@ internal fun rememberAviumChasingScrimAlphaTarget(
 internal fun Modifier.aviumChasingScrimAlpha(
     chasingAlphaTarget: () -> Float,
 ): Modifier {
+    val hostView = LocalView.current
     val chasingAlpha =
         remember(chasingAlphaTarget) { mutableFloatStateOf(chasingAlphaTarget().coerceIn(0f, 1f)) }
 
@@ -318,16 +329,15 @@ internal fun Modifier.aviumChasingScrimAlpha(
 
             withFrameNanos { frameNanos ->
                 val target = chasingAlphaTarget().coerceIn(0f, 1f)
-                val dt =
-                    if (lastNanos == 0L) 1f / 120f
-                    else ((frameNanos - lastNanos) * 1e-9f).coerceIn(0.001f, 0.032f)
+                val dt = AviumFrameTiming.frameDeltaSeconds(frameNanos, lastNanos, hostView)
                 lastNanos = frameNanos
 
                 val isClearing = target < pos
                 val k = if (isClearing) kOut else kIn
                 val c = if (isClearing) cOut else cIn
-                val subDt = dt * 0.5f
-                repeat(2) {
+                val subSteps = AviumFrameTiming.subSteps(dt)
+                val subDt = dt / subSteps
+                repeat(subSteps) {
                     val accel = (target - pos) * k - vel * c
                     vel += accel * subDt
                     pos += vel * subDt
@@ -338,7 +348,12 @@ internal fun Modifier.aviumChasingScrimAlpha(
     }
 
     return this.graphicsLayer {
-        val raw = chasingAlpha.floatValue
+        val raw =
+            if (AviumDualShadeBackgroundBridge.isDriven) {
+                AviumDualShadeBackgroundBridge.scrimAlpha.floatValue
+            } else {
+                chasingAlpha.floatValue
+            }
         alpha = if (raw <= 0.015f) 0f else ((raw - 0.015f) / 0.985f).coerceIn(0f, 1f)
     }
 }
@@ -366,7 +381,16 @@ internal fun rememberAviumWaterfallProgress(
         {
             val overPullPx = overPullPxProvider?.invoke()?.coerceAtLeast(0f) ?: 0f
             val overP = if (swipeDistancePx > 0f) overPullPx / swipeDistancePx else 0f
-            when (val ts = layoutState.transitionState) {
+            val transitions = layoutState.currentTransitions
+            val activeTs: TransitionState =
+                if (transitions.isEmpty()) {
+                    layoutState.transitionState
+                } else {
+                    transitions.lastOrNull {
+                        it.fromContent == overlayKey || it.toContent == overlayKey
+                    } ?: layoutState.transitionState
+                }
+            when (val ts = activeTs) {
                 is TransitionState.Idle -> {
                     lastTransitionRef[0] = null
                     midHideCaught[0] = false
@@ -441,7 +465,27 @@ internal fun rememberAviumWaterfallProgress(
                         }
                         overlayKey in ts.currentOverlays -> {
                             lastTransitionRef[0] = ts
-                            1f + overP * 0.85f
+                            val otherOverlay =
+                                if (overlayKey == Overlays.QuickSettingsShade) {
+                                    Overlays.NotificationsShade
+                                } else {
+                                    Overlays.QuickSettingsShade
+                                }
+                            val otherOpening =
+                                transitions.lastOrNull { it.toContent == otherOverlay }
+                            val otherRevealing =
+                                otherOpening != null &&
+                                    ((otherOpening.isUserInputOngoing &&
+                                        otherOpening.progress >= 0.24f) ||
+                                        (!otherOpening.isUserInputOngoing &&
+                                            ((otherOpening as? TransitionState.Transition.ShowOrHideOverlay)
+                                                ?.isEffectivelyShown ?: true)))
+                            if (otherRevealing) {
+                                revealLatched[0] = false
+                                0f
+                            } else {
+                                1f + overP * 0.85f
+                            }
                         }
                         else -> {
                             lastTransitionRef[0] = ts

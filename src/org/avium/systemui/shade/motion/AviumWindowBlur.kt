@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalView
 import com.android.compose.animation.scene.ContentKey
 import com.android.compose.animation.scene.SceneTransitionLayoutState
 import com.android.compose.animation.scene.content.state.TransitionState
@@ -33,15 +34,39 @@ import com.android.systemui.scene.ui.viewmodel.SceneTransitionBlurViewModel
 import com.android.systemui.window.shared.model.BlurEffect
 import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 
 /**
- * Dual-shade window background blur with independent 120Hz critically-damped chase spring
- * decoupled from foreground button visibility:
- * - Background pushback scale is derived strictly in 1:1 lockstep from live `chasingRadius / maxRadius`
- *   so zoom reaches 1.000f smoothly right as blur clears (zero snap when SurfaceFlinger drops blur 1 -> 0).
- * - Instant Idle(in shade) -> Idle(empty) dismissals (e.g. Activity launch transition end) snap
- *   immediately to 0 instead of re-applying stale blur over the newly launched app window.
+ * Shared 120Hz state bridge driven by [AviumDualShadeWindowBlur] so window blur, both dual-shade
+ * OverlayScrim instances, and the Home Status Bar delayed fade stay in 100% lockstep:
+ * - Direct NotificationsShade <-> QuickSettingsShade switches keep blur, scale, and dark scrim
+ *   completely rock-steady unchanged (zero dip, zero flash, zero double-scrim).
+ * - Reversing upward mid-switch without lifting the finger smoothly clears blur & scrim following
+ *   the finger and smoothly fades the Home Status Bar back in (zero snap to 0).
+ */
+internal object AviumDualShadeBackgroundBridge {
+    @Volatile var isDriven: Boolean = false
+    val scrimAlpha = mutableFloatStateOf(0f)
+    val statusBarFadeAlpha = MutableStateFlow(1f)
+}
+
+private data class DualShadeBgTargets(
+    val dualShadeInvolved: Boolean,
+    val targetRadius: Float,
+    val targetScrim: Float,
+    val targetStatusBarAlpha: Float,
+    val instantClear: Boolean,
+)
+
+private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Dual-shade window background blur, shared scrim alpha, and delayed Home Status Bar fade driven
+ * by a single 120Hz critically-damped chase spring decoupled from foreground button visibility.
  */
 @Composable
 internal fun AviumDualShadeWindowBlur(
@@ -49,6 +74,9 @@ internal fun AviumDualShadeWindowBlur(
     layoutState: SceneTransitionLayoutState,
     brightnessMirrorBlurProgress: Float,
 ) {
+    val hostView = LocalView.current
+    val brightnessMirrorProgressState = remember { mutableFloatStateOf(brightnessMirrorBlurProgress) }
+    brightnessMirrorProgressState.floatValue = brightnessMirrorBlurProgress
     val chasingRadius = remember { mutableFloatStateOf(0f) }
     val cachedMaxRadius = remember { floatArrayOf(0f) }
     val cachedMinScale = remember { floatArrayOf(1f) }
@@ -58,31 +86,58 @@ internal fun AviumDualShadeWindowBlur(
     val prevWasIdleInDualShade = remember { booleanArrayOf(false) }
     val instantCleared = remember { booleanArrayOf(false) }
 
+    // Track incoming transition of a dual-shade switch (Notif <-> QS) so we keep the background
+    // rock-steady during forward switch, yet immediately release to smooth fade-out if the user
+    // drags back up without lifting or cancels to Gone.
+    val switchIncomingRef = remember { arrayOfNulls<TransitionState.Transition>(1) }
+    val switchIncomingPeak = remember { floatArrayOf(0f) }
+    val switchIncomingReversing = remember { booleanArrayOf(false) }
+
     fun isDualShadeOverlay(key: ContentKey?): Boolean =
         key == Overlays.QuickSettingsShade || key == Overlays.NotificationsShade
 
-    fun syncedScaleForRadius(radius: Float): Float {
-        val maxR = cachedMaxRadius[0]
-        if (maxR <= 1f || radius <= 0.5f) return 1f
-        val frac = (radius / maxR).coerceIn(0f, 1f)
-        val minScale = cachedMinScale[0].coerceIn(0.85f, 1f)
-        return 1f - (1f - minScale) * frac
-    }
-
-    fun readQsBlurTarget(): Triple<Boolean, Float, Boolean> {
+    fun readBgTargets(): DualShadeBgTargets {
         val ts = layoutState.transitionState
         val inDualShadeIdle =
             ts is TransitionState.Idle &&
                 (Overlays.QuickSettingsShade in ts.currentOverlays ||
                     Overlays.NotificationsShade in ts.currentOverlays)
+        val transitions = layoutState.currentTransitions
+        val outgoing = transitions.lastOrNull { isDualShadeOverlay(it.fromContent) }
+        val incoming = transitions.lastOrNull { isDualShadeOverlay(it.toContent) }
+        val isDirectReplace =
+            ts is TransitionState.Transition &&
+                isDualShadeOverlay(ts.fromContent) &&
+                isDualShadeOverlay(ts.toContent)
+        val hasParallelSwitch =
+            outgoing != null && incoming != null && outgoing.fromContent != incoming.toContent
+
         val dualShadeInvolved =
-            ts.isTransitioningFromOrTo(Overlays.QuickSettingsShade) ||
+            isDirectReplace ||
+                hasParallelSwitch ||
+                outgoing != null ||
+                incoming != null ||
+                ts.isTransitioningFromOrTo(Overlays.QuickSettingsShade) ||
                 ts.isTransitioningFromOrTo(Overlays.NotificationsShade) ||
                 Overlays.QuickSettingsShade in ts.currentOverlays ||
                 Overlays.NotificationsShade in ts.currentOverlays
 
-        // Detect instant Idle(in dualShade) -> Idle(empty) jump (e.g. ActivityTransitionAnimator
-        // ending and synchronously clearing shade blur in onActivityTransitionAnimationEnd).
+        // Latch switch origin for the lifetime of `incoming` (even after `outgoing` finishes).
+        if (hasParallelSwitch && incoming != null) {
+            if (switchIncomingRef[0] !== incoming) {
+                switchIncomingRef[0] = incoming
+                switchIncomingPeak[0] = incoming.progress.coerceIn(0f, 1f)
+                switchIncomingReversing[0] = false
+            }
+        } else if (ts is TransitionState.Idle || (incoming != null && switchIncomingRef[0] !== incoming)) {
+            if (ts is TransitionState.Idle || !transitions.any { it === switchIncomingRef[0] }) {
+                switchIncomingRef[0] = null
+                switchIncomingPeak[0] = 0f
+                switchIncomingReversing[0] = false
+            }
+        }
+
+        // Detect instant Idle(in dualShade) -> Idle(empty) jump (e.g. Activity launch end).
         val jumpedFromIdleToEmpty =
             ts is TransitionState.Idle && !dualShadeInvolved && prevWasIdleInDualShade[0]
         if (ts is TransitionState.Idle) {
@@ -102,8 +157,6 @@ internal fun AviumDualShadeWindowBlur(
                 aodBlurRadius = viewModel.aodBlurRadius,
             ) ?: BlurEffect(0f, 1f)
 
-        // Read exact steady-state dual-shade target blur/scale directly from ViewModel so
-        // pulling down from an already-blurred Lockscreen never overshoots via `radius / progress`.
         if (dualShadeInvolved) {
             val steadyTarget =
                 viewModel.calculateBackgroundBlur(
@@ -127,187 +180,384 @@ internal fun AviumDualShadeWindowBlur(
             }
         }
 
-        val targetRadius =
-            when {
-                ts is TransitionState.Idle -> {
-                    lastBlurTransitionRef[0] = null
-                    blurMidHideCaught[0] = false
-                    rawBlur.radius
+        val maxRadius = if (cachedMaxRadius[0] > 1f) cachedMaxRadius[0] else rawBlur.radius
+
+        if (ts is TransitionState.Idle) {
+            lastBlurTransitionRef[0] = null
+            blurMidHideCaught[0] = false
+            val scrim = if (inDualShadeIdle) 1f else 0f
+            val sbAlpha = if (inDualShadeIdle) 0f else 1f
+            return DualShadeBgTargets(
+                dualShadeInvolved = dualShadeInvolved,
+                targetRadius = rawBlur.radius,
+                targetScrim = scrim,
+                targetStatusBarAlpha = sbAlpha,
+                instantClear = instantCleared[0],
+            )
+        }
+
+        if (isDirectReplace) {
+            lastBlurTransitionRef[0] = ts as TransitionState.Transition
+            blurMidHideCaught[0] = false
+            return DualShadeBgTargets(
+                dualShadeInvolved = true,
+                targetRadius = maxRadius,
+                targetScrim = 1f,
+                targetStatusBarAlpha = 0f,
+                instantClear = false,
+            )
+        }
+
+        // Prioritize the incoming Show transition during a parallel switch or after outgoing ends.
+        val activeTs = incoming ?: outgoing ?: (ts as TransitionState.Transition)
+        val isSwitchIncoming = incoming != null && switchIncomingRef[0] === incoming
+
+        if (isSwitchIncoming && incoming != null) {
+            lastBlurTransitionRef[0] = incoming
+            blurMidHideCaught[0] = false
+            val p = incoming.progress.coerceIn(0f, 1f)
+            val committedToOpen =
+                (incoming as? TransitionState.Transition.ShowOrHideOverlay)?.isEffectivelyShown
+                    ?: true
+
+            if (incoming.isUserInputOngoing) {
+                if (p > switchIncomingPeak[0]) {
+                    switchIncomingPeak[0] = p
                 }
-                ts is TransitionState.Transition &&
-                    isDualShadeOverlay(ts.fromContent) &&
-                    isDualShadeOverlay(ts.toContent) -> {
-                    lastBlurTransitionRef[0] = ts
-                    blurMidHideCaught[0] = false
-                    if (cachedMaxRadius[0] > 1f) cachedMaxRadius[0] else rawBlur.radius
+                if (switchIncomingPeak[0] >= 0.08f && p < switchIncomingPeak[0] - 0.04f) {
+                    switchIncomingReversing[0] = true
                 }
-                ts is TransitionState.Transition && isDualShadeOverlay(ts.toContent) -> {
-                    if (lastBlurTransitionRef[0] !== ts) {
-                        val prev = lastBlurTransitionRef[0]
-                        blurMidHideCaught[0] =
-                            prev != null &&
-                                (prev.fromContent == ts.toContent ||
-                                    prev.toContent == ts.toContent)
-                        lastBlurTransitionRef[0] = ts
-                    }
-                    val committedToOpen =
-                        (ts as? TransitionState.Transition.ShowOrHideOverlay)?.isEffectivelyShown
-                            ?: true
-                    val p = ts.progress.coerceIn(0f, 1f)
-                    val maxRadius =
-                        when {
-                            cachedMaxRadius[0] > 1f -> cachedMaxRadius[0]
-                            p > 0.005f -> rawBlur.radius / p
-                            else -> rawBlur.radius
-                        }
-                    if (!ts.isUserInputOngoing) {
-                        if (committedToOpen) maxRadius else viewModel.aodBlurRadius
-                    } else if (blurMidHideCaught[0]) {
-                        maxRadius
-                    } else {
-                        val frac = (p / 0.55f).coerceIn(0f, 1f)
-                        (maxRadius * frac).coerceAtMost(maxRadius)
-                    }
+                // Once the user reverses upward toward close without lifting their finger,
+                // smoothly fade blur, scrim, and status bar following the finger instead of
+                // keeping blur locked at 100%.
+                return if (switchIncomingReversing[0]) {
+                    val bgFrac = (p / 0.65f).coerceIn(0f, 1f)
+                    val sbAlpha = 1f - smoothStep(0.12f, 0.34f, p)
+                    DualShadeBgTargets(
+                        dualShadeInvolved = true,
+                        targetRadius = (maxRadius * bgFrac).coerceAtMost(maxRadius),
+                        targetScrim = bgFrac,
+                        targetStatusBarAlpha = sbAlpha,
+                        instantClear = false,
+                    )
+                } else {
+                    DualShadeBgTargets(
+                        dualShadeInvolved = true,
+                        targetRadius = maxRadius,
+                        targetScrim = 1f,
+                        targetStatusBarAlpha = 0f,
+                        instantClear = false,
+                    )
                 }
-                ts is TransitionState.Transition && isDualShadeOverlay(ts.fromContent) -> {
-                    lastBlurTransitionRef[0] = ts
-                    blurMidHideCaught[0] = false
-                    val stillShown =
-                        (ts as? TransitionState.Transition.ShowOrHideOverlay)?.isEffectivelyShown
-                            ?: false
-                    val p = ts.progress.coerceIn(0f, 1f)
-                    val maxRadius =
-                        if (cachedMaxRadius[0] > 1f) cachedMaxRadius[0] else rawBlur.radius
-                    if (!ts.isUserInputOngoing) {
-                        if (stillShown) maxRadius else viewModel.aodBlurRadius
-                    } else if (p <= 0.02f) {
-                        maxRadius
-                    } else {
-                        val frac = (1f - p / 0.65f).coerceIn(0f, 1f)
-                        (maxRadius * frac).coerceAtMost(maxRadius)
-                    }
-                }
-                else -> {
-                    if (ts is TransitionState.Transition) {
-                        lastBlurTransitionRef[0] = ts
-                    }
-                    blurMidHideCaught[0] = false
-                    rawBlur.radius
+            } else {
+                // Released or programmatic switch:
+                // - Committed open: keep background 100% rock-steady unchanged!
+                // - Cancelled closed (!committedToOpen): immediately clear blur/scrim to 0
+                //   and restore Home Status Bar smoothly during the 440ms hide settle window!
+                return if (committedToOpen) {
+                    DualShadeBgTargets(
+                        dualShadeInvolved = true,
+                        targetRadius = maxRadius,
+                        targetScrim = 1f,
+                        targetStatusBarAlpha = 0f,
+                        instantClear = false,
+                    )
+                } else {
+                    DualShadeBgTargets(
+                        dualShadeInvolved = true,
+                        targetRadius = viewModel.aodBlurRadius,
+                        targetScrim = 0f,
+                        targetStatusBarAlpha = 1f,
+                        instantClear = false,
+                    )
                 }
             }
-        return Triple(dualShadeInvolved, targetRadius, instantCleared[0])
+        }
+
+        if (isDualShadeOverlay(activeTs.toContent)) {
+            if (lastBlurTransitionRef[0] !== activeTs) {
+                val prev = lastBlurTransitionRef[0]
+                blurMidHideCaught[0] =
+                    prev != null &&
+                        (prev.fromContent == activeTs.toContent ||
+                            prev.toContent == activeTs.toContent)
+                lastBlurTransitionRef[0] = activeTs
+            }
+            val committedToOpen =
+                (activeTs as? TransitionState.Transition.ShowOrHideOverlay)?.isEffectivelyShown
+                    ?: true
+            val p = activeTs.progress.coerceIn(0f, 1f)
+            val resolvedMaxR =
+                when {
+                    cachedMaxRadius[0] > 1f -> cachedMaxRadius[0]
+                    p > 0.005f -> rawBlur.radius / p
+                    else -> rawBlur.radius
+                }
+            val (bgFrac, targetR, sbAlpha) =
+                if (!activeTs.isUserInputOngoing) {
+                    if (committedToOpen) {
+                        Triple(1f, resolvedMaxR, 1f - smoothStep(0.12f, 0.34f, p))
+                    } else {
+                        Triple(0f, viewModel.aodBlurRadius, 1f - smoothStep(0.12f, 0.34f, p))
+                    }
+                } else if (blurMidHideCaught[0]) {
+                    Triple(1f, resolvedMaxR, 0f)
+                } else {
+                    val frac = (p / 0.55f).coerceIn(0f, 1f)
+                    val sb = 1f - smoothStep(0.12f, 0.34f, p)
+                    Triple(frac, (resolvedMaxR * frac).coerceAtMost(resolvedMaxR), sb)
+                }
+            return DualShadeBgTargets(
+                dualShadeInvolved = true,
+                targetRadius = targetR,
+                targetScrim = bgFrac,
+                targetStatusBarAlpha = sbAlpha,
+                instantClear = false,
+            )
+        }
+
+        if (isDualShadeOverlay(activeTs.fromContent)) {
+            lastBlurTransitionRef[0] = activeTs
+            blurMidHideCaught[0] = false
+            val stillShown =
+                (activeTs as? TransitionState.Transition.ShowOrHideOverlay)?.isEffectivelyShown
+                    ?: false
+            val p = activeTs.progress.coerceIn(0f, 1f)
+            val (bgFrac, targetR, sbAlpha) =
+                if (!activeTs.isUserInputOngoing) {
+                    if (stillShown) {
+                        Triple(1f, maxRadius, 0f)
+                    } else {
+                        Triple(0f, viewModel.aodBlurRadius, smoothStep(0.28f, 0.60f, p))
+                    }
+                } else if (p <= 0.02f) {
+                    Triple(1f, maxRadius, 0f)
+                } else {
+                    val frac = (1f - p / 0.65f).coerceIn(0f, 1f)
+                    val sb = smoothStep(0.32f, 0.62f, p)
+                    Triple(frac, (maxRadius * frac).coerceAtMost(maxRadius), sb)
+                }
+            return DualShadeBgTargets(
+                dualShadeInvolved = true,
+                targetRadius = targetR,
+                targetScrim = bgFrac,
+                targetStatusBarAlpha = sbAlpha,
+                instantClear = false,
+            )
+        }
+
+        lastBlurTransitionRef[0] = activeTs
+        blurMidHideCaught[0] = false
+        val anyOpen =
+            Overlays.QuickSettingsShade in activeTs.currentOverlays ||
+                Overlays.NotificationsShade in activeTs.currentOverlays
+        return DualShadeBgTargets(
+            dualShadeInvolved = dualShadeInvolved,
+            targetRadius = rawBlur.radius,
+            targetScrim = if (anyOpen) 1f else 0f,
+            targetStatusBarAlpha = if (anyOpen) 0f else 1f,
+            instantClear = false,
+        )
     }
 
     LaunchedEffect(viewModel, layoutState) {
+        AviumDualShadeBackgroundBridge.isDriven = true
         var rPos = chasingRadius.floatValue
         var rVel = 0f
+        var scrimPos = AviumDualShadeBackgroundBridge.scrimAlpha.floatValue
+        var scrimVel = 0f
+        var sbPos = AviumDualShadeBackgroundBridge.statusBarFadeAlpha.value
+        var sbVel = 0f
         var lastNanos = 0L
+
         val kIn = 72f
         val cIn = 2f * 0.98f * sqrt(kIn)
-        val kOut = 125f
-        val cOut = 2f * 0.96f * sqrt(kOut)
+        val kBlurOut = 155f
+        val cBlurOut = 2f * 0.96f * sqrt(kBlurOut)
+        val kScrimOut = 175f
+        val cScrimOut = 2f * 0.96f * sqrt(kScrimOut)
+        val kSb = 240f
+        val cSb = 2f * 0.98f * sqrt(kSb)
+
+        fun publishStates() {
+            chasingRadius.floatValue = rPos.coerceAtLeast(0f)
+            AviumDualShadeBackgroundBridge.scrimAlpha.floatValue = scrimPos.coerceIn(0f, 1f)
+            val clampedSb =
+                when {
+                    sbPos <= 0.004f -> 0f
+                    sbPos >= 0.996f -> 1f
+                    else -> sbPos
+                }
+            if (AviumDualShadeBackgroundBridge.statusBarFadeAlpha.value != clampedSb) {
+                AviumDualShadeBackgroundBridge.statusBarFadeAlpha.value = clampedSb
+            }
+        }
 
         while (true) {
-            val (qsInvolved, targetRadius, shouldSnapZero) = readQsBlurTarget()
-            if (shouldSnapZero || (!qsInvolved && rPos <= 0.5f)) {
+            val targets = readBgTargets()
+            if (targets.instantClear) {
                 isQsBlurChasing.value = false
                 rPos = 0f
                 rVel = 0f
-                chasingRadius.floatValue = 0f
+                scrimPos = 0f
+                scrimVel = 0f
+                sbPos = 1f
+                sbVel = 0f
                 lastNanos = 0L
-                snapshotFlow { readQsBlurTarget().first }.first { it }
+                publishStates()
+                snapshotFlow { readBgTargets() }.first { it.dualShadeInvolved && !it.instantClear }
                 continue
-            } else {
-                isQsBlurChasing.value = true
-                val settled = abs(targetRadius - rPos) <= 0.25f && abs(rVel) <= 0.5f
-                if (settled) {
-                    if (!qsInvolved) {
-                        isQsBlurChasing.value = false
-                        rPos = 0f
-                        rVel = 0f
-                        chasingRadius.floatValue = 0f
-                        lastNanos = 0L
-                        snapshotFlow { readQsBlurTarget().first }.first { it }
-                        continue
-                    }
-                    rPos = targetRadius
+            }
+
+            val rSettled = abs(targets.targetRadius - rPos) <= 0.25f && abs(rVel) <= 0.5f
+            val scrimSettled = abs(targets.targetScrim - scrimPos) <= 0.002f && abs(scrimVel) <= 0.005f
+            val sbSettled = abs(targets.targetStatusBarAlpha - sbPos) <= 0.002f && abs(sbVel) <= 0.005f
+
+            if (!targets.dualShadeInvolved && rPos <= 0.5f && scrimPos <= 0.005f && sbSettled) {
+                isQsBlurChasing.value = false
+                rPos = 0f
+                rVel = 0f
+                scrimPos = 0f
+                scrimVel = 0f
+                sbPos = targets.targetStatusBarAlpha
+                sbVel = 0f
+                lastNanos = 0L
+                publishStates()
+                snapshotFlow { readBgTargets() }.first {
+                    it.dualShadeInvolved || abs(it.targetStatusBarAlpha - sbPos) > 0.002f
+                }
+                continue
+            }
+
+            if (rSettled && scrimSettled && sbSettled) {
+                if (!targets.dualShadeInvolved) {
+                    isQsBlurChasing.value = false
+                    rPos = 0f
                     rVel = 0f
-                    chasingRadius.floatValue = rPos
+                    scrimPos = 0f
+                    scrimVel = 0f
+                    sbPos = targets.targetStatusBarAlpha
+                    sbVel = 0f
                     lastNanos = 0L
-                    snapshotFlow { readQsBlurTarget() }.first { (nextQs, nextR, snap) ->
-                        snap || !nextQs || abs(nextR - rPos) > 0.25f
+                    publishStates()
+                    snapshotFlow { readBgTargets() }.first {
+                        it.dualShadeInvolved || abs(it.targetStatusBarAlpha - sbPos) > 0.002f
                     }
                     continue
                 }
-
-                withFrameNanos { frameNanos ->
-                    val (_, liveTargetR, liveSnap) = readQsBlurTarget()
-                    if (liveSnap) {
-                        isQsBlurChasing.value = false
-                        rPos = 0f
-                        rVel = 0f
-                        chasingRadius.floatValue = 0f
-                        lastNanos = 0L
-                        return@withFrameNanos
-                    }
-                    val dt =
-                        if (lastNanos == 0L) 1f / 120f
-                        else ((frameNanos - lastNanos) * 1e-9f).coerceIn(0.001f, 0.032f)
-                    lastNanos = frameNanos
-
-                    val isClearing = liveTargetR < rPos
-                    val k = if (isClearing) kOut else kIn
-                    val c = if (isClearing) cOut else cIn
-                    val subDt = dt * 0.5f
-                    repeat(2) {
-                        val rAcc = (liveTargetR - rPos) * k - rVel * c
-                        rVel += rAcc * subDt
-                        rPos += rVel * subDt
-                    }
-                    chasingRadius.floatValue = rPos.coerceAtLeast(0f)
+                isQsBlurChasing.value = true
+                rPos = targets.targetRadius
+                rVel = 0f
+                scrimPos = targets.targetScrim
+                scrimVel = 0f
+                sbPos = targets.targetStatusBarAlpha
+                sbVel = 0f
+                lastNanos = 0L
+                publishStates()
+                snapshotFlow { readBgTargets() }.first { next ->
+                    next.instantClear ||
+                        !next.dualShadeInvolved ||
+                        abs(next.targetRadius - rPos) > 0.25f ||
+                        abs(next.targetScrim - scrimPos) > 0.002f ||
+                        abs(next.targetStatusBarAlpha - sbPos) > 0.002f
                 }
+                continue
+            }
+
+            isQsBlurChasing.value = true
+            withFrameNanos { frameNanos ->
+                val live = readBgTargets()
+                if (live.instantClear) {
+                    isQsBlurChasing.value = false
+                    rPos = 0f
+                    rVel = 0f
+                    scrimPos = 0f
+                    scrimVel = 0f
+                    sbPos = 1f
+                    sbVel = 0f
+                    lastNanos = 0L
+                    publishStates()
+                    return@withFrameNanos
+                }
+                val dt = AviumFrameTiming.frameDeltaSeconds(frameNanos, lastNanos, hostView)
+                lastNanos = frameNanos
+
+                val rClearing = live.targetRadius < rPos
+                val kr = if (rClearing) kBlurOut else kIn
+                val cr = if (rClearing) cBlurOut else cIn
+                val sClearing = live.targetScrim < scrimPos
+                val ks = if (sClearing) kScrimOut else kIn
+                val cs = if (sClearing) cScrimOut else cIn
+
+                val subSteps = AviumFrameTiming.subSteps(dt)
+                val subDt = dt / subSteps
+                repeat(subSteps) {
+                    val rAcc = (live.targetRadius - rPos) * kr - rVel * cr
+                    rVel += rAcc * subDt
+                    rPos += rVel * subDt
+
+                    val sAcc = (live.targetScrim - scrimPos) * ks - scrimVel * cs
+                    scrimVel += sAcc * subDt
+                    scrimPos += scrimVel * subDt
+
+                    val sbAcc = (live.targetStatusBarAlpha - sbPos) * kSb - sbVel * cSb
+                    sbVel += sbAcc * subDt
+                    sbPos += sbVel * subDt
+                }
+                publishStates()
             }
         }
     }
 
-    ObserveReads {
-        val transitionState = layoutState.transitionState
-        val dualShadeInvolved =
-            transitionState.isTransitioningFromOrTo(Overlays.QuickSettingsShade) ||
-                transitionState.isTransitioningFromOrTo(Overlays.NotificationsShade) ||
-                Overlays.QuickSettingsShade in transitionState.currentOverlays ||
-                Overlays.NotificationsShade in transitionState.currentOverlays
+    val applyBlurBlock =
+        remember(viewModel, layoutState) {
+            {
+                val transitionState = layoutState.transitionState
+                val dualShadeInvolved =
+                    transitionState.isTransitioningFromOrTo(Overlays.QuickSettingsShade) ||
+                        transitionState.isTransitioningFromOrTo(Overlays.NotificationsShade) ||
+                        Overlays.QuickSettingsShade in transitionState.currentOverlays ||
+                        Overlays.NotificationsShade in transitionState.currentOverlays
 
-        // Synchronous guard: if Activity launch transition just dismissed the shade directly
-        // from Idle(in shade) -> Idle(empty), hand off immediately to stock 0 blur on frame 0
-        // without waiting for LaunchedEffect to tick!
-        val instantDismiss =
-            transitionState is TransitionState.Idle &&
-                !dualShadeInvolved &&
-                (prevWasIdleInDualShade[0] || instantCleared[0])
+                val instantDismiss =
+                    transitionState is TransitionState.Idle &&
+                        !dualShadeInvolved &&
+                        (prevWasIdleInDualShade[0] || instantCleared[0])
 
-        val baseBlurEffect =
-            if (!instantDismiss && (dualShadeInvolved || isQsBlurChasing.value)) {
-                val r = chasingRadius.floatValue.coerceAtLeast(0f)
-                BlurEffect(
-                    radius = r,
-                    scale = syncedScaleForRadius(r),
-                )
-            } else {
-                viewModel.calculateBackgroundBlur(
+                val baseBlurEffect =
+                    if (!instantDismiss && (dualShadeInvolved || isQsBlurChasing.value)) {
+                        val r = chasingRadius.floatValue.coerceAtLeast(0f)
+                        val maxR = cachedMaxRadius[0]
+                        val scale =
+                            if (maxR <= 1f || r <= 0.5f) {
+                                1f
+                            } else {
+                                val frac = (r / maxR).coerceIn(0f, 1f)
+                                val minScale = cachedMinScale[0].coerceIn(0.85f, 1f)
+                                1f - (1f - minScale) * frac
+                            }
+                        BlurEffect(
+                            radius = r,
+                            scale = scale,
+                        )
+                    } else {
+                        viewModel.calculateBackgroundBlur(
+                            transitionState = transitionState,
+                            aodBlurRadius = viewModel.aodBlurRadius,
+                        ) ?: BlurEffect(0f, 1f)
+                    }
+
+                val mirrorProgress = brightnessMirrorProgressState.floatValue
+                val finalBlurRadius = baseBlurEffect.radius * mirrorProgress
+                val finalScale = 1f + (baseBlurEffect.scale - 1f) * mirrorProgress
+
+                viewModel.requestWindowBackgroundBlur(
                     transitionState = transitionState,
-                    aodBlurRadius = viewModel.aodBlurRadius,
-                ) ?: BlurEffect(0f, 1f)
+                    blurEffect = BlurEffect(finalBlurRadius, finalScale),
+                )
             }
-
-        val finalBlurRadius = baseBlurEffect.radius * brightnessMirrorBlurProgress
-        val finalScale = 1f + (baseBlurEffect.scale - 1f) * brightnessMirrorBlurProgress
-
-        viewModel.requestWindowBackgroundBlur(
-            transitionState = transitionState,
-            blurEffect = BlurEffect(finalBlurRadius, finalScale),
-        )
-    }
+        }
+    ObserveReads(applyBlurBlock)
 }
 
 /**
@@ -318,6 +568,7 @@ internal fun AviumLegacyChasingWindowBlur(
     blurViewModel: SceneTransitionBlurViewModel,
     state: SceneTransitionLayoutState,
 ) {
+    val hostView = LocalView.current
     val chasingRadius = remember { mutableFloatStateOf(0f) }
     val chasingScale = remember { mutableFloatStateOf(1f) }
     val isQsBlurChasing = remember { mutableStateOf(false) }
@@ -417,13 +668,12 @@ internal fun AviumLegacyChasingWindowBlur(
                     val (_, liveTarget) = readTarget()
                     val tRadius = liveTarget?.radius ?: rPos
                     val tScale = liveTarget?.scale ?: sPos
-                    val dt =
-                        if (lastNanos == 0L) 1f / 120f
-                        else ((frameNanos - lastNanos) * 1e-9f).coerceIn(0.001f, 0.032f)
+                    val dt = AviumFrameTiming.frameDeltaSeconds(frameNanos, lastNanos, hostView)
                     lastNanos = frameNanos
 
-                    val subDt = dt * 0.5f
-                    repeat(2) {
+                    val subSteps = AviumFrameTiming.subSteps(dt)
+                    val subDt = dt / subSteps
+                    repeat(subSteps) {
                         val rAcc = (tRadius - rPos) * k - rVel * c
                         rVel += rAcc * subDt
                         rPos += rVel * subDt
@@ -439,22 +689,26 @@ internal fun AviumLegacyChasingWindowBlur(
         }
     }
 
-    ObserveReads {
-        val ts = state.transitionState
-        val qsInvolved =
-            ts.isTransitioningFromOrTo(Overlays.QuickSettingsShade) ||
-                Overlays.QuickSettingsShade in ts.currentOverlays
-        if (qsInvolved || isQsBlurChasing.value) {
-            blurViewModel.requestWindowBackgroundBlur(
-                transitionState = ts,
-                blurEffect =
-                    BlurEffect(
-                        chasingRadius.floatValue.coerceAtLeast(0f),
-                        chasingScale.floatValue,
-                    ),
-            )
-        } else {
-            blurViewModel.requestWindowBackgroundBlur(ts)
+    val applyLegacyBlurBlock =
+        remember(blurViewModel, state) {
+            {
+                val ts = state.transitionState
+                val qsInvolved =
+                    ts.isTransitioningFromOrTo(Overlays.QuickSettingsShade) ||
+                        Overlays.QuickSettingsShade in ts.currentOverlays
+                if (qsInvolved || isQsBlurChasing.value) {
+                    blurViewModel.requestWindowBackgroundBlur(
+                        transitionState = ts,
+                        blurEffect =
+                            BlurEffect(
+                                chasingRadius.floatValue.coerceAtLeast(0f),
+                                chasingScale.floatValue,
+                            ),
+                    )
+                } else {
+                    blurViewModel.requestWindowBackgroundBlur(ts)
+                }
+            }
         }
-    }
+    ObserveReads(applyLegacyBlurBlock)
 }
