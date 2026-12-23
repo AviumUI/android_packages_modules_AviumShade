@@ -16,6 +16,7 @@
 
 package org.avium.systemui.shade.notifications
 
+import android.graphics.RenderEffect
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
@@ -28,6 +29,7 @@ import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.sqrt
 import org.avium.systemui.shade.qs.AviumWaterfallPhysics
+import org.avium.systemui.shade.motion.AviumFrameTiming
 
 /**
  * 120Hz per-card waterfall spring engine for the Notification Shade (`NotificationStackScrollLayout`),
@@ -73,15 +75,25 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
     private var progressProvider: (() -> Float)? = null
     private var bypassProvider: (() -> Boolean)? = null
     private var hunPreRevealFadeProvider: (() -> Float)? = null
+    private var idleOpenProvider: (() -> Boolean)? = null
+    private var exitSettledCallback: Runnable? = null
     private var baseRowIndex: Int = 1
 
     private var phase: Phase = Phase.CLOSED
+    private var hasSeededInitialOpeningRows: Boolean = false
     private var wasBypassed: Boolean = false
     private var lastFrameNanos: Long = 0L
     private var lastSteppedFrameNanos: Long = 0L
     private var currentFrameRaw: Float = -1f
     private var currentFrameBypassed: Boolean = true
     private var currentFrameHunFade: Float = 1f
+
+    private var edgeFadeStatusBarTopPx: Float = 0f
+    private var edgeFadeHeaderBottomPx: Float = 0f
+    private var edgeFadeNavBarBottomPx: Float = 0f
+    private var cachedEdgeFadeViewportH: Float = 0f
+    private var cachedEdgeFadeDensity: Float = 0f
+    private var cachedEdgeFadeEffect: RenderEffect? = null
     private var currentFrameDensity: Float = 1f
     private var currentFrameNanos: Long = 0L
     private var anyRowAnimating: Boolean = false
@@ -126,29 +138,64 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         this.baseRowIndex = baseRowIndex.coerceIn(0, AviumWaterfallPhysics.MAX_ROW_INDEX)
         val bypassed = bypassProvider()
         val raw = progressProvider()
+        val isIdleOpen = idleOpenProvider?.invoke() == true
         wasBypassed = bypassed
-        if (!bypassed && raw >= 0.5f && phase == Phase.CLOSED) {
+        if (!bypassed && isIdleOpen && raw >= 0.5f && phase == Phase.CLOSED) {
             phase = Phase.OPEN_SETTLED
+            hasSeededInitialOpeningRows = true
         } else if (bypassed || raw < -0.5f) {
             phase = Phase.CLOSED
+            hasSeededInitialOpeningRows = false
         }
         stackView.invalidate()
     }
 
+    override fun setIdleOpenProvider(stackView: ViewGroup, provider: () -> Boolean) {
+        idleOpenProvider = provider
+    }
+
+    override fun setExitSettledCallback(stackView: ViewGroup, callback: Runnable?) {
+        exitSettledCallback = callback
+    }
+
+    override fun shouldKeepStackExpanded(stackView: ViewGroup): Boolean {
+        if (boundStackRef?.get() !== stackView) return false
+        val bypassed = bypassProvider?.invoke() ?: return false
+        if (bypassed) return false
+        val raw = progressProvider?.invoke() ?: return false
+        if (raw < -0.5f) return false
+        if (phase == Phase.CLOSING) {
+            return anyRowAnimating || rowStates.values.any { it.alpha > 0.01f }
+        }
+        if ((phase == Phase.OPEN_SETTLED || phase == Phase.OPENING) && raw <= 0.001f) {
+            // Overlay switch (NotificationsShade -> QuickSettingsShade) just started closing;
+            // trigger a frame immediately so prepareFrameForDraw enters Phase.CLOSING.
+            stackView.invalidate()
+            return true
+        }
+        return false
+    }
+
     override fun unbindStackView(stackView: ViewGroup) {
         if (boundStackRef?.get() !== stackView) return
+        val cb = exitSettledCallback
         stopFramePump()
         boundStackRef = null
         progressProvider = null
         bypassProvider = null
         hunPreRevealFadeProvider = null
+        idleOpenProvider = null
+        exitSettledCallback = null
         rowStates.clear()
         visualRowRanks.clear()
         recentlyPinnedViews.clear()
         phase = Phase.CLOSED
+        hasSeededInitialOpeningRows = false
         wasBypassed = false
         lastFrameNanos = 0L
         lastSteppedFrameNanos = 0L
+        anyRowAnimating = false
+        cb?.run()
         stackView.invalidate()
     }
 
@@ -157,6 +204,51 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         if (!stackView.isAttachedToWindow) return
         stackView.invalidate()
         scheduleNextFrame()
+    }
+
+    override fun updateEdgeFadeMetrics(
+        stackView: ViewGroup,
+        statusBarTopPx: Float,
+        headerBottomPx: Float,
+        navBarBottomPx: Float,
+    ) {
+        if (boundStackRef?.get() !== stackView) return
+        if (
+            edgeFadeStatusBarTopPx == statusBarTopPx &&
+                edgeFadeHeaderBottomPx == headerBottomPx &&
+                edgeFadeNavBarBottomPx == navBarBottomPx
+        ) {
+            return
+        }
+        edgeFadeStatusBarTopPx = statusBarTopPx
+        edgeFadeHeaderBottomPx = headerBottomPx
+        edgeFadeNavBarBottomPx = navBarBottomPx
+        cachedEdgeFadeEffect = null
+        stackView.invalidate()
+    }
+
+    override fun getEdgeFadeRenderEffect(stackView: ViewGroup): RenderEffect? {
+        if (boundStackRef?.get() !== stackView) return null
+        if (currentFrameBypassed || currentFrameRaw < -0.5f) return null
+        val h = stackView.height.toFloat()
+        val d = stackView.resources.displayMetrics.density
+        if (h <= 0f || edgeFadeHeaderBottomPx <= 1f) return null
+        val cached = cachedEdgeFadeEffect
+        if (cached != null && cachedEdgeFadeViewportH == h && cachedEdgeFadeDensity == d) {
+            return cached
+        }
+        val created =
+            AviumProgressiveEdgeFade.createRenderEffect(
+                statusBarTopPx = edgeFadeStatusBarTopPx,
+                headerBottomPx = edgeFadeHeaderBottomPx,
+                navBarBottomPx = edgeFadeNavBarBottomPx,
+                viewportHeightPx = h,
+                density = d,
+            )
+        cachedEdgeFadeViewportH = h
+        cachedEdgeFadeDensity = d
+        cachedEdgeFadeEffect = created
+        return created
     }
 
     override fun prepareFrameForDraw(stackView: ViewGroup) {
@@ -201,16 +293,20 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             rowStates.clear()
             recentlyPinnedViews.clear()
             lastFrameNanos = 0L
+            val isIdleOpen = idleOpenProvider?.invoke() == true
             phase =
                 when {
                     raw < -0.5f -> Phase.CLOSED
-                    raw >= 0.5f -> Phase.OPEN_SETTLED
+                    raw >= 0.5f && isIdleOpen -> Phase.OPEN_SETTLED
+                    raw >= 0.5f -> Phase.CLOSED
                     else -> Phase.CLOSING
                 }
+            hasSeededInitialOpeningRows = (phase == Phase.OPEN_SETTLED)
         }
 
         if (raw < -0.5f) {
             phase = Phase.CLOSED
+            hasSeededInitialOpeningRows = false
             if (rowStates.isNotEmpty()) rowStates.clear()
             if (visualRowRanks.isNotEmpty()) visualRowRanks.clear()
             if (recentlyPinnedViews.isNotEmpty()) recentlyPinnedViews.clear()
@@ -266,25 +362,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             Phase.CLOSED -> {
                 if (targetVisible) {
                     phase = Phase.OPENING
-                    // Pre-seed currently visible children at hidden origin so every card receives
-                    // its exact staggered enterDelayFor(r) on the very first opening frame.
-                    for (child in sortableScratch) {
-                        if (!rowStates.containsKey(child)) {
-                            val r = visualRowRanks[child] ?: baseRowIndex
-                            rowStates[child] =
-                                RowSpringState(
-                                    rowIndex = r,
-                                    yDp = -AviumWaterfallPhysics.entryTravelFor(r),
-                                    yVel = 0f,
-                                    scale = MIN_SCALE,
-                                    scaleVel = 0f,
-                                    alpha = 0f,
-                                    alphaVel = 0f,
-                                    prevVisible = false,
-                                    launchAfterNanos = 0L,
-                                )
-                        }
-                    }
+                    hasSeededInitialOpeningRows = false
                 } else {
                     phase = Phase.CLOSING
                 }
@@ -293,12 +371,26 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             Phase.OPEN_SETTLED -> {
                 if (!targetVisible) {
                     phase = Phase.CLOSING
-                    // Refresh exit order to current visual top-to-bottom order so even cards
-                    // that arrived mid-open collapse smoothly in clean visual order.
-                    for ((view, st) in rowStates) {
-                        val freshRank = visualRowRanks[view]
-                        if (freshRank != null) {
-                            st.rowIndex = freshRank
+                    // Ensure all currently visible children exist in rowStates before
+                    // collapsing so every row fades & glides out cleanly on overlay switch.
+                    for (child in sortableScratch) {
+                        val freshRank = visualRowRanks[child] ?: baseRowIndex
+                        val existing = rowStates[child]
+                        if (existing != null) {
+                            existing.rowIndex = freshRank
+                        } else {
+                            rowStates[child] =
+                                RowSpringState(
+                                    rowIndex = freshRank,
+                                    yDp = 0f,
+                                    yVel = 0f,
+                                    scale = 1f,
+                                    scaleVel = 0f,
+                                    alpha = 1f,
+                                    alphaVel = 0f,
+                                    prevVisible = true,
+                                    launchAfterNanos = 0L,
+                                )
                         }
                     }
                 }
@@ -310,17 +402,37 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             }
         }
 
+        // Seed initial visible children at hidden origin on the first non-empty frame of
+        // Phase.OPENING (covers QuickSettingsShade -> NotificationsShade where NSSL may
+        // still have 0 visible children on Frame 0 before expandFraction becomes > 0).
+        if (phase == Phase.OPENING && !hasSeededInitialOpeningRows && sortableScratch.isNotEmpty()) {
+            hasSeededInitialOpeningRows = true
+            for (child in sortableScratch) {
+                if (!rowStates.containsKey(child)) {
+                    val r = visualRowRanks[child] ?: baseRowIndex
+                    rowStates[child] =
+                        RowSpringState(
+                            rowIndex = r,
+                            yDp = -AviumWaterfallPhysics.entryTravelFor(r),
+                            yVel = 0f,
+                            scale = MIN_SCALE,
+                            scaleVel = 0f,
+                            alpha = 0f,
+                            alphaVel = 0f,
+                            prevVisible = false,
+                            launchAfterNanos = 0L,
+                        )
+                }
+            }
+        }
+
         // Guard against multiple dispatchDraw passes within the same frame double-stepping springs.
         val dt =
             if (lastSteppedFrameNanos == nowNanos) {
                 0f
             } else {
                 val computed =
-                    if (lastFrameNanos == 0L) {
-                        1f / 120f
-                    } else {
-                        ((nowNanos - lastFrameNanos) * 1e-9f).coerceIn(0.001f, 0.032f)
-                    }
+                    AviumFrameTiming.frameDeltaSeconds(nowNanos, lastFrameNanos, stackView)
                 lastFrameNanos = nowNanos
                 lastSteppedFrameNanos = nowNanos
                 computed
@@ -333,16 +445,31 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             }
         }
 
-        if (allSettled && targetVisible && raw <= 1.001f && phase == Phase.OPENING) {
+        val isIdleOpen = idleOpenProvider?.invoke() == true
+        if (
+            allSettled &&
+                targetVisible &&
+                raw <= 1.001f &&
+                phase == Phase.OPENING &&
+                (hasSeededInitialOpeningRows || isIdleOpen)
+        ) {
             phase = Phase.OPEN_SETTLED
         }
 
-        anyRowAnimating = !allSettled
+        val waitingForOpeningRows =
+            phase == Phase.OPENING && !hasSeededInitialOpeningRows && !isIdleOpen
+        anyRowAnimating = !allSettled || waitingForOpeningRows
         if (anyRowAnimating) {
             scheduleNextFrame()
         } else {
             lastFrameNanos = 0L
             stopFramePump()
+            if (phase == Phase.CLOSING && !targetVisible) {
+                val cb = exitSettledCallback
+                if (cb != null) {
+                    stackView.post(cb)
+                }
+            }
         }
     }
 
@@ -572,8 +699,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         val ka = if (liveA < st.alpha) alphaOutStiffness else alphaInStiffness
         val ca = 2f * 0.98f * sqrt(ka)
 
-        val subDt = dt * 0.5f
-        repeat(2) {
+        val subSteps = AviumFrameTiming.subSteps(dt)
+        val subDt = dt / subSteps
+        repeat(subSteps) {
             val yAcc = (liveY - st.yDp) * ky - st.yVel * cy
             st.yVel += yAcc * subDt
             st.yDp += st.yVel * subDt

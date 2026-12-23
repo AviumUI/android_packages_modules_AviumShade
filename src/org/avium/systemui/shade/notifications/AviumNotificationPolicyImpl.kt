@@ -89,6 +89,18 @@ class AviumNotificationPolicyImpl : AviumNotificationPolicy {
 
     override fun shouldSkipSiblingOverlapClippingWhileAppearing(): Boolean = true
 
+    override fun shouldDisableNotificationShelf(
+        isShadeExpanded: Boolean,
+        isOnKeyguardOrLockscreen: Boolean,
+        isDozing: Boolean,
+        isPulsing: Boolean,
+    ): Boolean {
+        // Keep unlocked expanded Notification Shade flowing continuously downward with full
+        // vertical scrolling instead of collapsing overflow notifications into the shelf pill,
+        // while preserving stock NotificationShelf behavior on Lockscreen / AOD / pulsing.
+        return isShadeExpanded && !isOnKeyguardOrLockscreen && !isDozing && !isPulsing
+    }
+
     private companion object {
         const val APPEAR_LEAD_IN_DELAY_MS = 30L
         const val MIN_APPEAR_DURATION_MS = 420L

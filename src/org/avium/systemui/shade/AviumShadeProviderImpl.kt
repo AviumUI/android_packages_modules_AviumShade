@@ -17,6 +17,8 @@
 package org.avium.systemui.shade
 
 import android.content.Context
+import android.graphics.RenderEffect
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +48,8 @@ import com.android.systemui.qs.pipeline.shared.TileSpec
 import com.android.systemui.scene.ui.viewmodel.SceneTransitionBlurViewModel
 import com.android.systemui.volume.panel.component.volume.slider.ui.viewmodel.AudioStreamSliderViewModel
 import org.avium.systemui.shade.motion.AviumDualShadeWindowBlur
+import org.avium.systemui.shade.motion.AviumDualShadeBackgroundBridge
+import kotlinx.coroutines.flow.StateFlow
 import org.avium.systemui.shade.motion.AviumLegacyChasingWindowBlur
 import org.avium.systemui.shade.motion.aviumChasingScrimAlpha
 import org.avium.systemui.shade.motion.createAviumQsOverPullController
@@ -53,7 +57,9 @@ import org.avium.systemui.shade.motion.rememberAviumChasingScrimAlphaTarget
 import org.avium.systemui.shade.motion.rememberAviumWaterfallProgress
 import org.avium.systemui.shade.notifications.AviumNotificationShadeClearAllButton
 import org.avium.systemui.shade.notifications.AviumNotificationPolicyImpl
+import org.avium.systemui.shade.notifications.AviumNotificationForegroundHost
 import org.avium.systemui.shade.notifications.AviumNotificationWaterfallControllerImpl
+import org.avium.systemui.shade.notifications.AviumProgressiveEdgeFade
 import org.avium.systemui.shade.notifications.AviumNotificationShadeHeader
 import org.avium.systemui.shade.qs.AviumCompactHeaderToolbar
 import org.avium.systemui.shade.qs.AviumEditModeExitWrapper
@@ -63,6 +69,7 @@ import org.avium.systemui.shade.qs.AviumQsModularStore
 import org.avium.systemui.shade.qs.AviumQuickSettingsHeader
 import org.avium.systemui.shade.qs.AviumShadeSettingsButton
 import org.avium.systemui.shade.qs.ModularPagedCurrentTilesGrid
+import org.avium.systemui.shade.qs.aviumClearAllFadeScale
 import org.avium.systemui.shade.qs.aviumQsWaterfallRow
 import org.avium.systemui.shade.qs.aviumWidgetIdFromSpec
 import org.avium.systemui.shade.qs.isAviumWidgetTileSpec
@@ -81,6 +88,9 @@ class AviumShadeProviderImpl : AviumShadeProvider {
 
     override val notificationWaterfallController: AviumNotificationWaterfallController =
         AviumNotificationWaterfallControllerImpl()
+
+    override val homeStatusBarShadeAlpha: StateFlow<Float>
+        get() = AviumDualShadeBackgroundBridge.statusBarFadeAlpha
 
     override fun isCompactLandscapeControlCenter(
         screenWidthDp: Int,
@@ -263,12 +273,47 @@ class AviumShadeProviderImpl : AviumShadeProvider {
         )
     }
 
+    override fun setNotificationForegroundChrome(content: (@Composable BoxScope.() -> Unit)?) {
+        AviumNotificationForegroundHost.content = content
+    }
+
+    @Composable
+    override fun RenderNotificationForegroundChrome(
+        onHasContentChanged: (Boolean) -> Unit,
+        modifier: Modifier,
+    ) {
+        AviumNotificationForegroundHost.Render(
+            onHasContentChanged = onHasContentChanged,
+            modifier = modifier,
+        )
+    }
+
+    override fun createNotificationEdgeFadeRenderEffect(
+        statusBarTopPx: Float,
+        headerBottomPx: Float,
+        navBarBottomPx: Float,
+        viewportHeightPx: Float,
+        density: Float,
+    ): RenderEffect? =
+        AviumProgressiveEdgeFade.createRenderEffect(
+            statusBarTopPx = statusBarTopPx,
+            headerBottomPx = headerBottomPx,
+            navBarBottomPx = navBarBottomPx,
+            viewportHeightPx = viewportHeightPx,
+            density = density,
+        )
+
     @Composable
     override fun Modifier.applyWaterfallRow(
         rowIndex: Int,
         progressProvider: (() -> Float)?,
         minScale: Float,
     ): Modifier = aviumQsWaterfallRow(rowIndex, progressProvider, minScale)
+
+    @Composable
+    override fun Modifier.applyClearAllFadeScale(
+        progressProvider: (() -> Float)?,
+    ): Modifier = aviumClearAllFadeScale(progressProvider)
 
     @Composable
     override fun ContentScope.RenderModular2DGrid(

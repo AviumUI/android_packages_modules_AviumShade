@@ -28,10 +28,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalView
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sqrt
 import kotlinx.coroutines.flow.first
+import org.avium.systemui.shade.motion.AviumFrameTiming
 
 /**
  * Shared 120Hz ColorOS-inspired per-row waterfall spring parameters & equations used identically
@@ -123,6 +125,7 @@ internal fun Modifier.aviumQsWaterfallRow(
     val initialRaw = remember { progressProvider() }
     val initialY = remember { AviumWaterfallPhysics.targetY(initialRaw, initialRow) }
     val initialA = remember { AviumWaterfallPhysics.targetAlpha(initialRaw) }
+    val hostView = LocalView.current
     val yDpPos = remember { mutableFloatStateOf(initialY) }
     val alphaPos = remember { mutableFloatStateOf(initialA) }
     val scalePos = remember { mutableFloatStateOf(if (initialA > 0.5f) 1f else minScale) }
@@ -240,12 +243,7 @@ internal fun Modifier.aviumQsWaterfallRow(
                     launchAfterNanos = if (delayNs > 0L) frameNanos + delayNs else 0L
                 }
 
-                val dt =
-                    if (lastNanos == 0L) {
-                        1f / 120f
-                    } else {
-                        ((frameNanos - lastNanos) * 1e-9f).coerceIn(0.001f, 0.032f)
-                    }
+                val dt = AviumFrameTiming.frameDeltaSeconds(frameNanos, lastNanos, hostView)
                 lastNanos = frameNanos
 
                 if (launchAfterNanos > 0L) {
@@ -288,8 +286,9 @@ internal fun Modifier.aviumQsWaterfallRow(
                 val ka = if (liveA < a) alphaOutStiffness else alphaInStiffness
                 val ca = 2f * 0.98f * sqrt(ka)
 
-                val subDt = dt * 0.5f
-                repeat(2) {
+                val subSteps = AviumFrameTiming.subSteps(dt)
+                val subDt = dt / subSteps
+                repeat(subSteps) {
                     val yAcc = (liveY - y) * ky - yVel * cy
                     yVel += yAcc * subDt
                     y += yVel * subDt
@@ -326,3 +325,120 @@ internal fun Modifier.aviumQsWaterfallRow(
         }
     }
 }
+
+/**
+ * Stationary gentle scale + fade motion for the bottom Notification Shade Clear-All 'X'
+ * button: scales 0.86 -> 1.0 with fade-in on reveal, 1.0 -> 0.86 with fade-out on hide,
+ * and stays completely anchored (zero translationY, zero over-pull bounce) during finger
+ * drags and rubber-band over-pull.
+ */
+@Composable
+internal fun Modifier.aviumClearAllFadeScale(
+    progressProvider: (() -> Float)?,
+): Modifier {
+    if (progressProvider == null) return this
+    val minScale = 0.86f
+    val initialRaw = remember { progressProvider() }
+    val initialVisible = initialRaw > 0.001f
+    val hostView = LocalView.current
+    val alphaPos = remember { mutableFloatStateOf(if (initialVisible) 1f else 0f) }
+    val scalePos = remember { mutableFloatStateOf(if (initialVisible) 1f else minScale) }
+
+    LaunchedEffect(progressProvider) {
+        var a = alphaPos.floatValue
+        var aVel = 0f
+        var s = scalePos.floatValue
+        var sVel = 0f
+        var lastNanos = 0L
+
+        while (true) {
+            val rawTarget = progressProvider()
+            if (rawTarget < -0.5f) {
+                a = 0f
+                aVel = 0f
+                s = minScale
+                sVel = 0f
+                if (alphaPos.floatValue != 0f) alphaPos.floatValue = 0f
+                if (scalePos.floatValue != minScale) scalePos.floatValue = minScale
+                lastNanos = 0L
+                snapshotFlow { progressProvider() }.first { it >= -0.5f }
+                continue
+            }
+
+            val visible = rawTarget > 0.001f
+            val tA = if (visible) 1f else 0f
+            val tS = if (visible) 1f else minScale
+            val settled =
+                abs(tA - a) <= 0.001f &&
+                    abs(aVel) <= 0.005f &&
+                    abs(tS - s) <= 0.0008f &&
+                    abs(sVel) <= 0.004f
+            if (settled) {
+                if (a != tA || s != tS) {
+                    a = tA
+                    s = tS
+                    alphaPos.floatValue = a
+                    scalePos.floatValue = s
+                }
+                aVel = 0f
+                sVel = 0f
+                lastNanos = 0L
+                snapshotFlow {
+                    val r = progressProvider()
+                    when {
+                        r < -0.5f -> -1
+                        r > 0.001f -> 1
+                        else -> 0
+                    }
+                }.first { state -> state != (if (visible) 1 else 0) }
+                continue
+            }
+
+            withFrameNanos { frameNanos ->
+                val dt = AviumFrameTiming.frameDeltaSeconds(frameNanos, lastNanos, hostView)
+                lastNanos = frameNanos
+
+                val rNow = progressProvider()
+                if (rNow < -0.5f) {
+                    a = 0f
+                    aVel = 0f
+                    s = minScale
+                    sVel = 0f
+                    alphaPos.floatValue = 0f
+                    scalePos.floatValue = minScale
+                    return@withFrameNanos
+                }
+                val nowVisible = rNow > 0.001f
+                val targetA = if (nowVisible) 1f else 0f
+                val targetS = if (nowVisible) 1f else minScale
+                val kA = if (nowVisible) 230f else 420f
+                val cA = 2f * 0.98f * sqrt(kA)
+                val kS = if (nowVisible) 240f else 380f
+                val cS = 2f * 0.96f * sqrt(kS)
+                val subSteps = AviumFrameTiming.subSteps(dt)
+                val subDt = dt / subSteps
+                repeat(subSteps) {
+                    val accA = (targetA - a) * kA - aVel * cA
+                    aVel += accA * subDt
+                    a = (a + aVel * subDt).coerceIn(0f, 1f)
+
+                    val accS = (targetS - s) * kS - sVel * cS
+                    sVel += accS * subDt
+                    s = (s + sVel * subDt).coerceIn(0.75f, 1.05f)
+                }
+                alphaPos.floatValue = a
+                scalePos.floatValue = s
+            }
+        }
+    }
+
+    return this.graphicsLayer {
+        val a = AviumWaterfallPhysics.smoothStepAlpha(alphaPos.floatValue)
+        val sc = scalePos.floatValue
+        scaleX = sc
+        scaleY = sc
+        transformOrigin = TransformOrigin(0.5f, 0.5f)
+        alpha = if (a <= 0.001f) 0f else a
+    }
+}
+
