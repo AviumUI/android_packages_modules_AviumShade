@@ -97,6 +97,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
@@ -124,6 +125,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.tanh
 import kotlinx.coroutines.flow.first
+import org.avium.systemui.shade.motion.AviumFrameTiming
 import androidx.compose.ui.zIndex
 import com.android.compose.modifiers.height
 import com.android.systemui.common.ui.compose.PagerDots
@@ -766,6 +768,7 @@ internal fun ModularPagedCurrentTilesGrid(
                                 val targetWRef = rememberUpdatedState(targetW.toFloat())
                                 val targetHRef = rememberUpdatedState(targetH.toFloat())
                                 val resizingRef = rememberUpdatedState(isCornerResizing)
+                                val editHostView = LocalView.current
                                 val liveWidthPx = remember { mutableFloatStateOf(targetW.toFloat()) }
                                 val liveHeightPx = remember { mutableFloatStateOf(targetH.toFloat()) }
 
@@ -821,8 +824,11 @@ internal fun ModularPagedCurrentTilesGrid(
 
                                         withFrameNanos { frameNanos ->
                                             val dt =
-                                                if (lastNanos == 0L) 1f / 120f
-                                                else ((frameNanos - lastNanos) * 1e-9f).coerceIn(0.001f, 0.032f)
+                                                AviumFrameTiming.frameDeltaSeconds(
+                                                    frameNanos,
+                                                    lastNanos,
+                                                    editHostView,
+                                                )
                                             lastNanos = frameNanos
 
                                             val bw = targetWRef.value
@@ -845,8 +851,9 @@ internal fun ModularPagedCurrentTilesGrid(
                                             val kh = if (active && snapFlightSecH <= 0f) kPull else kSnap
                                             val ch = if (active && snapFlightSecH <= 0f) cPull else cSnap
 
-                                            val subDt = dt * 0.5f
-                                            repeat(2) {
+                                            val subSteps = AviumFrameTiming.subSteps(dt)
+                                            val subDt = dt / subSteps
+                                            repeat(subSteps) {
                                                 val wAcc = (liveGw - wPos) * kw - wVel * cw
                                                 wVel += wAcc * subDt
                                                 wPos += wVel * subDt
@@ -1259,6 +1266,7 @@ private fun rememberDampedChaseBlurDpState(
     snapPulseCount: () -> Int,
     snapPeakDp: Float = 11.5f,
 ): FloatState {
+    val blurHostView = LocalView.current
     val chasingDp = remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
@@ -1313,9 +1321,7 @@ private fun rememberDampedChaseBlurDpState(
                     if (vel < 0f) vel = 0f
                     holdRemainingSec = 0.045f
                 }
-                val dt =
-                    if (lastNanos == 0L) 1f / 120f
-                    else ((frameNanos - lastNanos) * 1e-9f).coerceIn(0.001f, 0.032f)
+                val dt = AviumFrameTiming.frameDeltaSeconds(frameNanos, lastNanos, blurHostView)
                 lastNanos = frameNanos
                 if (holdRemainingSec > 0f) {
                     holdRemainingSec = (holdRemainingSec - dt).coerceAtLeast(0f)
@@ -1328,8 +1334,9 @@ private fun rememberDampedChaseBlurDpState(
                 val isClearing = liveTarget < pos
                 val k = if (isClearing) kOut else kIn
                 val c = if (isClearing) cOut else cIn
-                val subDt = dt * 0.5f
-                repeat(2) {
+                val subSteps = AviumFrameTiming.subSteps(dt)
+                val subDt = dt / subSteps
+                repeat(subSteps) {
                     val acc = (liveTarget - pos) * k - vel * c
                     vel += acc * subDt
                     pos += vel * subDt
