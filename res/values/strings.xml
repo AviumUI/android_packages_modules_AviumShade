@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The AviumUI Project
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="avium_qs_control_center">Control Center</string>
+    <string name="avium_qs_shade_settings">Notifications &amp; Quick Settings</string>
+    <string name="avium_qs_widget_media">Media player</string>
+    <string name="avium_qs_widget_brightness">Brightness</string>
+    <string name="avium_qs_widget_volume">Volume</string>
+    <string name="avium_qs_media_not_playing">Not playing</string>
+    <string name="avium_qs_brightness_dialog_title">Brightness &amp; Display</string>
+    <string name="avium_qs_volume_dialog_title">Volume &amp; Sound</string>
+    <string name="avium_qs_auto_brightness">Auto brightness</string>
+    <string name="avium_qs_media_mute">Mute media</string>
+    <string name="avium_qs_open_controls_action">Open controls</string>
+    <string name="avium_qs_toggle_action">Toggle</string>
+    <string name="avium_qs_cycle_ringer_action">Switch ringer mode</string>
+    <string name="avium_qs_state_on">On</string>
+    <string name="avium_qs_state_off">Off</string>
+    <string name="avium_qs_slider_percent">%1$d%%</string>
+    <string name="avium_qs_pager_cycle_action">Switch page</string>
+    <string name="avium_qs_edit_move_earlier">Move earlier</string>
+    <string name="avium_qs_edit_move_later">Move later</string>
+    <string name="avium_qs_edit_cycle_size">Change size</string>
+    <string name="avium_qs_edit_resize_handle">Resize %1$s</string>
+    <string name="avium_qs_edit_remove_item">Remove %1$s</string>
+    <string name="avium_qs_edit_size_format">%1$d×%2$d</string>
+    <string name="avium_qs_edit_selected_state">Selected</string>
+</resources>
