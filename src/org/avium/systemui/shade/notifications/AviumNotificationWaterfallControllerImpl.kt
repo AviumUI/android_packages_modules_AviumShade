@@ -20,6 +20,7 @@ import android.graphics.RenderEffect
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
+import com.android.systemui.qs.panels.ui.compose.AviumEdgeFadeRenderPlan
 import com.android.systemui.qs.panels.ui.compose.AviumNotificationWaterfallController
 import com.android.systemui.qs.panels.ui.compose.AviumNotificationWaterfallTransform
 import com.android.systemui.statusbar.NotificationShelf
@@ -29,6 +30,7 @@ import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import org.avium.systemui.shade.qs.AviumWaterfallPhysics
 import org.avium.systemui.shade.motion.AviumFrameTiming
@@ -105,6 +107,14 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
     private var cachedEdgeFadeViewportH: Float = 0f
     private var cachedEdgeFadeDensity: Float = 0f
     private var cachedEdgeFadeEffect: RenderEffect? = null
+    private var cachedTopBandClearTopPx: Int = 0
+    private var cachedTopBandDensity: Float = 0f
+    private var cachedTopBandEffect: RenderEffect? = null
+    private var cachedBottomBandClearBottomPx: Int = 0
+    private var cachedBottomBandTopPx: Int = 0
+    private var cachedBottomBandViewportH: Int = 0
+    private var cachedBottomBandDensity: Float = 0f
+    private var cachedBottomBandEffect: RenderEffect? = null
     private var currentFrameDensity: Float = 1f
     private var currentFrameNanos: Long = 0L
     private var anyRowAnimating: Boolean = false
@@ -183,9 +193,11 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         if (!bypassed && isIdleOpen && raw >= 0.5f && phase == Phase.CLOSED) {
             phase = Phase.OPEN_SETTLED
             hasSeededInitialOpeningRows = true
+            dispatchExitSettledIfPending(stackView)
         } else if (bypassed || raw < -0.5f) {
             phase = Phase.CLOSED
             hasSeededInitialOpeningRows = false
+            dispatchExitSettledIfPending(stackView)
         }
         stackView.invalidate()
     }
@@ -211,17 +223,22 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
 
     override fun shouldFreezeStackLayout(stackView: ViewGroup): Boolean {
         if (boundStackRef?.get() !== stackView) return false
-        if (phase == Phase.LOCKSCREEN_RECEDING || phase == Phase.LOCKSCREEN_BLOOMING) return true
-        val lsTarget = lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN
-        if (phase == Phase.CLOSING) {
-            return !lsTarget.isNaN() || anyRowAnimating || rowStates.values.any { it.alpha > 0.01f }
+        val frozen =
+            when {
+                phase == Phase.LOCKSCREEN_RECEDING || phase == Phase.LOCKSCREEN_BLOOMING -> true
+                phase == Phase.CLOSING -> {
+                    val lsTarget = lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN
+                    !lsTarget.isNaN() || anyRowAnimating || rowStates.values.any { it.alpha > 0.01f }
+                }
+                else -> {
+                    val lsTarget = lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN
+                    !lsTarget.isNaN() && phase == Phase.CLOSED && wasBypassed && lsTarget > 0.001f
+                }
+            }
+        if (frozen) {
+            exitPendingCallback = true
         }
-        // Also freeze on the very first frame of Lockscreen -> DualShade before prepareFrameForDraw
-        // runs if StackPlaceholderContentPicker immediately pushes Shade's stackScrollTop!
-        if (!lsTarget.isNaN() && phase == Phase.CLOSED && wasBypassed && lsTarget > 0.001f) {
-            return true
-        }
-        return false
+        return frozen
     }
 
     override fun shouldKeepStackExpanded(stackView: ViewGroup): Boolean {
@@ -297,9 +314,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
     ) {
         if (boundStackRef?.get() !== stackView) return
         if (
-            edgeFadeStatusBarTopPx == statusBarTopPx &&
-                edgeFadeHeaderBottomPx == headerBottomPx &&
-                edgeFadeNavBarBottomPx == navBarBottomPx
+            abs(edgeFadeStatusBarTopPx - statusBarTopPx) < 0.5f &&
+                abs(edgeFadeHeaderBottomPx - headerBottomPx) < 0.5f &&
+                abs(edgeFadeNavBarBottomPx - navBarBottomPx) < 0.5f
         ) {
             return
         }
@@ -307,6 +324,8 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         edgeFadeHeaderBottomPx = headerBottomPx
         edgeFadeNavBarBottomPx = navBarBottomPx
         cachedEdgeFadeEffect = null
+        cachedTopBandEffect = null
+        cachedBottomBandEffect = null
         stackView.invalidate()
     }
 
@@ -373,6 +392,131 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         cachedEdgeFadeDensity = d
         cachedEdgeFadeEffect = created
         return created
+    }
+
+    override fun populateEdgeFadeRenderPlan(
+        stackView: ViewGroup,
+        outPlan: AviumEdgeFadeRenderPlan,
+    ): Boolean {
+        outPlan.reset()
+        if (boundStackRef?.get() !== stackView) return false
+        if (
+            currentFrameBypassed ||
+                phase == Phase.LOCKSCREEN_RECEDING ||
+                phase == Phase.LOCKSCREEN_BLOOMING ||
+                currentFrameRaw < -0.5f
+        ) {
+            return false
+        }
+        val hInt = stackView.height
+        val d = stackView.resources.displayMetrics.density
+        if (hInt <= 2 || edgeFadeHeaderBottomPx <= 1f || d <= 0f) return false
+
+        if (
+            !AviumProgressiveEdgeFade.computeClearZoneBounds(
+                headerBottomPx = edgeFadeHeaderBottomPx,
+                navBarBottomPx = edgeFadeNavBarBottomPx,
+                viewportHeightPx = hInt.toFloat(),
+                density = d,
+                outTopBottom = clearZoneBoundsScratch,
+            )
+        ) {
+            return false
+        }
+
+        val clearTopPx = clearZoneBoundsScratch[0].roundToInt().coerceIn(1, hInt - 1)
+        val clearBottomPx = clearZoneBoundsScratch[1].roundToInt().coerceIn(clearTopPx + 1, hInt)
+
+        var needsTop = false
+        var needsBottom = false
+        val childCount = stackView.childCount
+        for (i in 0 until childCount) {
+            val child = stackView.getChildAt(i) ?: continue
+            if (child.visibility != View.VISIBLE) continue
+            if (child is NotificationShelf && child.alpha <= 0.01f) continue
+            if (child is ExpandableView && (child.isPinned || child.isExpandAnimationRunning)) {
+                continue
+            }
+            val actualH = if (child is ExpandableView) child.actualHeight else child.height
+            if (actualH <= 0) continue
+            val wfY = (rowStates[child]?.yDp ?: 0f) * d
+            val topY = child.top + child.translationY + wfY
+            val bottomY = topY + actualH
+            if (!needsTop && topY < clearTopPx - 0.5f) {
+                needsTop = true
+            }
+            if (!needsBottom && bottomY > clearBottomPx + 0.5f) {
+                needsBottom = true
+            }
+            if (needsTop && needsBottom) break
+        }
+        if (!needsTop && !needsBottom) {
+            return false
+        }
+
+        outPlan.clearTopPx = clearTopPx
+        outPlan.clearBottomPx = clearBottomPx
+        outPlan.bandScale = AviumProgressiveEdgeFade.BAND_RENDER_SCALE
+
+        if (needsTop) {
+            val topPad = AviumProgressiveEdgeFade.topBandPadPx(d)
+            val topBandH = (clearTopPx + topPad).coerceAtMost(hInt)
+            var topEffect = cachedTopBandEffect
+            if (
+                topEffect == null ||
+                    cachedTopBandClearTopPx != clearTopPx ||
+                    cachedTopBandDensity != d
+            ) {
+                topEffect =
+                    AviumProgressiveEdgeFade.createTopBandRenderEffect(
+                        clearTopPx = clearTopPx,
+                        headerBottomPx = edgeFadeHeaderBottomPx,
+                        density = d,
+                    )
+                cachedTopBandClearTopPx = clearTopPx
+                cachedTopBandDensity = d
+                cachedTopBandEffect = topEffect
+            }
+            if (topEffect != null) {
+                outPlan.topEffect = topEffect
+                outPlan.topBandHeight = topBandH
+            }
+        }
+
+        if (needsBottom) {
+            val botPad = AviumProgressiveEdgeFade.bottomBandPadPx(d)
+            val botBandTop = (clearBottomPx - botPad).coerceAtLeast(0)
+            val botBandH = (hInt - botBandTop).coerceAtLeast(1)
+            var botEffect = cachedBottomBandEffect
+            if (
+                botEffect == null ||
+                    cachedBottomBandClearBottomPx != clearBottomPx ||
+                    cachedBottomBandTopPx != botBandTop ||
+                    cachedBottomBandViewportH != hInt ||
+                    cachedBottomBandDensity != d
+            ) {
+                botEffect =
+                    AviumProgressiveEdgeFade.createBottomBandRenderEffect(
+                        clearBottomPx = clearBottomPx,
+                        bottomBandTopPx = botBandTop,
+                        navBarBottomPx = edgeFadeNavBarBottomPx,
+                        viewportHeightPx = hInt,
+                        density = d,
+                    )
+                cachedBottomBandClearBottomPx = clearBottomPx
+                cachedBottomBandTopPx = botBandTop
+                cachedBottomBandViewportH = hInt
+                cachedBottomBandDensity = d
+                cachedBottomBandEffect = botEffect
+            }
+            if (botEffect != null) {
+                outPlan.bottomEffect = botEffect
+                outPlan.bottomBandTop = botBandTop
+                outPlan.bottomBandHeight = botBandH
+            }
+        }
+
+        return outPlan.topEffect != null || outPlan.bottomEffect != null
     }
 
     override fun prepareFrameForDraw(stackView: ViewGroup) {
@@ -582,6 +726,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             lastFrameNanos = 0L
             lastSteppedFrameNanos = 0L
             stopFramePump()
+            dispatchExitSettledIfPending(stackView)
             return
         }
 
@@ -671,6 +816,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                     if (targetVisible) {
                         phase = Phase.OPENING
                         openingStartNanos = nowNanos
+                        dispatchExitSettledIfPending(stackView)
                     }
                 }
             }
