@@ -105,17 +105,21 @@ class AviumShadeProviderImpl : AviumShadeProvider {
         val preDrawListener =
             android.view.ViewTreeObserver.OnPreDrawListener {
                 val sc = rootView.viewRootImpl?.surfaceControl
-                if (
-                    sc != null &&
-                        sc.isValid &&
-                        (sc !== lastAppliedSc || lastFadeAlpha < 0.999f)
-                ) {
-                    sbAlphaTx.setAlpha(sc, lastFadeAlpha).apply()
-                    lastAppliedSc = sc
+                if (sc != null && sc.isValid) {
+                    if (lastFadeAlpha < 0.999f) {
+                        sbAlphaTx.setAlpha(sc, lastFadeAlpha).apply()
+                        lastAppliedSc = sc
+                    } else if (lastAppliedSc != null) {
+                        sbAlphaTx.setAlpha(sc, 1f).apply()
+                        lastAppliedSc = null
+                    }
+                } else {
+                    lastAppliedSc = null
                 }
                 true
             }
-        rootView.viewTreeObserver.addOnPreDrawListener(preDrawListener)
+        val vto = rootView.viewTreeObserver
+        vto.addOnPreDrawListener(preDrawListener)
         try {
             fadeAlphaFlow.collect { fadeAlpha ->
                 val clamped = fadeAlpha.coerceIn(0f, 1f)
@@ -126,13 +130,22 @@ class AviumShadeProviderImpl : AviumShadeProvider {
                         statusBarContents.alpha = 1f
                     }
                     sbAlphaTx.setAlpha(sc, clamped).apply()
-                    lastAppliedSc = sc
+                    lastAppliedSc = if (clamped >= 0.999f) null else sc
                 } else {
                     statusBarContents.alpha = clamped
+                    lastAppliedSc = null
                 }
             }
         } finally {
-            rootView.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
+            if (vto.isAlive) {
+                vto.removeOnPreDrawListener(preDrawListener)
+            } else {
+                val currentVto = rootView.viewTreeObserver
+                if (currentVto.isAlive) {
+                    currentVto.removeOnPreDrawListener(preDrawListener)
+                }
+            }
+            lastAppliedSc = null
             val sc = rootView.viewRootImpl?.surfaceControl
             if (sc != null && sc.isValid) {
                 sbAlphaTx.setAlpha(sc, 1f).apply()

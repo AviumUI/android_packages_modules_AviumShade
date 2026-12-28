@@ -163,6 +163,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             rowStates.clear()
             visualRowRanks.clear()
             recentlyPinnedViews.clear()
+            activeChildrenScratch.clear()
+            sortableScratch.clear()
+            cachedEdgeFadeEffect = null
             phase = Phase.CLOSED
             lastFrameNanos = 0L
             lastSteppedFrameNanos = 0L
@@ -264,6 +267,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         rowStates.clear()
         visualRowRanks.clear()
         recentlyPinnedViews.clear()
+        activeChildrenScratch.clear()
+        sortableScratch.clear()
+        cachedEdgeFadeEffect = null
         phase = Phase.CLOSED
         hasSeededInitialOpeningRows = false
         wasBypassed = false
@@ -580,116 +586,121 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         }
 
         // Compute current visible top-to-bottom visual ranks for stack children and prune removed views.
+        val targetVisible = raw > 0.001f
         activeChildrenScratch.clear()
         sortableScratch.clear()
-        val childCount = stackView.childCount
-        for (i in 0 until childCount) {
-            val child = stackView.getChildAt(i) ?: continue
-            activeChildrenScratch.add(child)
-            if (child.visibility != View.VISIBLE) continue
-            if (child is NotificationShelf && child.alpha <= 0.01f) continue
-            val actualH = if (child is ExpandableView) child.actualHeight else child.height
-            if (actualH <= 0) continue
-            sortableScratch.add(child)
-        }
-        sortableScratch.sortWith { a, b ->
-            val ay = a.top + a.translationY
-            val by = b.top + b.translationY
-            ay.compareTo(by)
-        }
-        visualRowRanks.clear()
-        for (idx in sortableScratch.indices) {
-            val rank = (baseRowIndex + idx).coerceIn(0, AviumWaterfallPhysics.MAX_ROW_INDEX)
-            visualRowRanks[sortableScratch[idx]] = rank
-        }
-        if (rowStates.isNotEmpty()) {
-            val it = rowStates.entries.iterator()
-            while (it.hasNext()) {
-                if (!activeChildrenScratch.contains(it.next().key)) {
-                    it.remove()
-                }
+        try {
+            val childCount = stackView.childCount
+            for (i in 0 until childCount) {
+                val child = stackView.getChildAt(i) ?: continue
+                activeChildrenScratch.add(child)
+                if (child.visibility != View.VISIBLE) continue
+                if (child is NotificationShelf && child.alpha <= 0.01f) continue
+                val actualH = if (child is ExpandableView) child.actualHeight else child.height
+                if (actualH <= 0) continue
+                sortableScratch.add(child)
             }
-        }
-        if (recentlyPinnedViews.isNotEmpty()) {
-            val it = recentlyPinnedViews.iterator()
-            while (it.hasNext()) {
-                if (!activeChildrenScratch.contains(it.next())) {
-                    it.remove()
-                }
+            sortableScratch.sortWith { a, b ->
+                val ay = a.top + a.translationY
+                val by = b.top + b.translationY
+                ay.compareTo(by)
             }
-        }
-
-        val targetVisible = raw > 0.001f
-        when (phase) {
-            Phase.CLOSED,
-            Phase.LOCKSCREEN_RECEDING,
-            Phase.LOCKSCREEN_BLOOMING -> {
-                if (targetVisible) {
-                    phase = Phase.OPENING
-                    hasSeededInitialOpeningRows = false
-                    openingStartNanos = nowNanos
-                } else {
-                    phase = Phase.CLOSING
-                }
+            visualRowRanks.clear()
+            for (idx in sortableScratch.indices) {
+                val rank = (baseRowIndex + idx).coerceIn(0, AviumWaterfallPhysics.MAX_ROW_INDEX)
+                visualRowRanks[sortableScratch[idx]] = rank
             }
-            Phase.OPENING,
-            Phase.OPEN_SETTLED -> {
-                if (!targetVisible) {
-                    phase = Phase.CLOSING
-                    // Ensure all currently visible children exist in rowStates before
-                    // collapsing so every row fades & glides out cleanly on overlay switch.
-                    for (child in sortableScratch) {
-                        val freshRank = visualRowRanks[child] ?: baseRowIndex
-                        val existing = rowStates[child]
-                        if (existing != null) {
-                            existing.rowIndex = freshRank
-                        } else {
-                            rowStates[child] =
-                                RowSpringState(
-                                    rowIndex = freshRank,
-                                    yDp = 0f,
-                                    yVel = 0f,
-                                    scale = 1f,
-                                    scaleVel = 0f,
-                                    alpha = 1f,
-                                    alphaVel = 0f,
-                                    prevVisible = true,
-                                    launchAfterNanos = 0L,
-                                )
-                        }
+            if (rowStates.isNotEmpty()) {
+                val it = rowStates.entries.iterator()
+                while (it.hasNext()) {
+                    if (!activeChildrenScratch.contains(it.next().key)) {
+                        it.remove()
                     }
                 }
             }
-            Phase.CLOSING -> {
-                if (targetVisible) {
-                    phase = Phase.OPENING
-                    openingStartNanos = nowNanos
+            if (recentlyPinnedViews.isNotEmpty()) {
+                val it = recentlyPinnedViews.iterator()
+                while (it.hasNext()) {
+                    if (!activeChildrenScratch.contains(it.next())) {
+                        it.remove()
+                    }
                 }
             }
-        }
 
-        // Seed initial visible children at hidden origin on the first non-empty frame of
-        // Phase.OPENING (covers QuickSettingsShade -> NotificationsShade where NSSL may
-        // still have 0 visible children on Frame 0 before expandFraction becomes > 0).
-        if (phase == Phase.OPENING && !hasSeededInitialOpeningRows && sortableScratch.isNotEmpty()) {
-            hasSeededInitialOpeningRows = true
-            for (child in sortableScratch) {
-                if (!rowStates.containsKey(child)) {
-                    val r = visualRowRanks[child] ?: baseRowIndex
-                    rowStates[child] =
-                        RowSpringState(
-                            rowIndex = r,
-                            yDp = -AviumWaterfallPhysics.entryTravelFor(r),
-                            yVel = 0f,
-                            scale = MIN_SCALE,
-                            scaleVel = 0f,
-                            alpha = 0f,
-                            alphaVel = 0f,
-                            prevVisible = false,
-                            launchAfterNanos = 0L,
-                        )
+            when (phase) {
+                Phase.CLOSED,
+                Phase.LOCKSCREEN_RECEDING,
+                Phase.LOCKSCREEN_BLOOMING -> {
+                    if (targetVisible) {
+                        phase = Phase.OPENING
+                        hasSeededInitialOpeningRows = false
+                        openingStartNanos = nowNanos
+                    } else {
+                        phase = Phase.CLOSING
+                    }
+                }
+                Phase.OPENING,
+                Phase.OPEN_SETTLED -> {
+                    if (!targetVisible) {
+                        phase = Phase.CLOSING
+                        // Ensure all currently visible children exist in rowStates before
+                        // collapsing so every row fades & glides out cleanly on overlay switch.
+                        for (child in sortableScratch) {
+                            val freshRank = visualRowRanks[child] ?: baseRowIndex
+                            val existing = rowStates[child]
+                            if (existing != null) {
+                                existing.rowIndex = freshRank
+                            } else {
+                                rowStates[child] =
+                                    RowSpringState(
+                                        rowIndex = freshRank,
+                                        yDp = 0f,
+                                        yVel = 0f,
+                                        scale = 1f,
+                                        scaleVel = 0f,
+                                        alpha = 1f,
+                                        alphaVel = 0f,
+                                        prevVisible = true,
+                                        launchAfterNanos = 0L,
+                                    )
+                            }
+                        }
+                    }
+                }
+                Phase.CLOSING -> {
+                    if (targetVisible) {
+                        phase = Phase.OPENING
+                        openingStartNanos = nowNanos
+                    }
                 }
             }
+
+            // Seed initial visible children at hidden origin on the first non-empty frame of
+            // Phase.OPENING (covers QuickSettingsShade -> NotificationsShade where NSSL may
+            // still have 0 visible children on Frame 0 before expandFraction becomes > 0).
+            if (phase == Phase.OPENING && !hasSeededInitialOpeningRows && sortableScratch.isNotEmpty()) {
+                hasSeededInitialOpeningRows = true
+                for (child in sortableScratch) {
+                    if (!rowStates.containsKey(child)) {
+                        val r = visualRowRanks[child] ?: baseRowIndex
+                        rowStates[child] =
+                            RowSpringState(
+                                rowIndex = r,
+                                yDp = -AviumWaterfallPhysics.entryTravelFor(r),
+                                yVel = 0f,
+                                scale = MIN_SCALE,
+                                scaleVel = 0f,
+                                alpha = 0f,
+                                alphaVel = 0f,
+                                prevVisible = false,
+                                launchAfterNanos = 0L,
+                            )
+                    }
+                }
+            }
+        } finally {
+            activeChildrenScratch.clear()
+            sortableScratch.clear()
         }
 
         // Keep every tracked row's stagger rank aligned with its current top-to-bottom visual position.
