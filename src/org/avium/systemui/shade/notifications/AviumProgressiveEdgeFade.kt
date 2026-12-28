@@ -17,7 +17,6 @@
 package org.avium.systemui.shade.notifications
 
 import android.graphics.RenderEffect
-import android.graphics.RuntimeShader
 import android.view.Display
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -27,7 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
-import kotlin.math.roundToInt
+import org.avium.motion.blur.AviumProgressiveBlur
 
 /**
  * Hosts the Notification Shade foreground chrome (Editorial Header + bottom M3 Clear-All button)
@@ -66,127 +65,32 @@ internal object AviumNotificationForegroundHost {
 }
 
 /**
- * GPU-accelerated 2-pass separable 17-tap Gaussian progressive blur + long-distance alpha fade-out
- * RenderEffect for the full-bleed Notification Shade scroll viewport.
+ * Notification Shade wrapper around the system-wide [AviumProgressiveBlur] multi-level continuous
+ * Gaussian progressive edge blur + long-distance alpha fade-out RenderEffect.
  *
  * Used identically by both:
  * - `NotificationStackScrollLayout` (via a reused hardware `RenderNode`)
  * - `NotificationsShadeOverlay` Compose scroll content (Media / EmptyShade via `graphicsLayer`)
- *
- * Top zone:
- * - Resting content begins at `headerBottomPx + 8dp` and remains 100% sharp & opaque.
- * - Scrolling upward underneath the carrier row, status icons, clock, and date progressively
- *   blurs (`0dp -> 32dp`) and fades (`1.0 -> 0.0`) all the way to the top edge of the screen (`y = 0`).
- *
- * Bottom zone:
- * - Begins just ABOVE the floating circular Clear-All 'X' button (`navBar + 86dp` blur,
- *   `navBar + 82dp` fade, while the 52dp button sits at `navBar + 18dp..70dp`) so overflowing cards
- *   start blurring & dissolving just before reaching the button and fade smoothly (`0dp -> 24dp`,
- *   `1.0 -> 0.0`) all the way to the bottom edge of the screen (`y = viewportHeightPx`).
- * - Paired with `navBar + 94dp` bottom scroll clearance in `NotificationsShadeOverlay` so the last
- *   notification rests cleanly above `bottomBlurStartY` with zero blur when scrolled to the bottom.
  */
 internal object AviumProgressiveEdgeFade {
-    private const val TOP_BLUR_BELOW_HEADER_DP = 7.5f
-    private const val TOP_ALPHA_START_BELOW_HEADER_DP = 5f
-    private const val TOP_MAX_BLUR_DP = 32f
+    // Keep clearTop strictly above both Media (headerBottom + 8dp) and the resting first
+    // notification row (~headerBottom + 14dp) so scrolled-to-top cards remain 100% sharp with
+    // zero top-band GPU work, while still leaving a smooth melt zone below the carrier row.
+    private const val TOP_BLUR_BELOW_HEADER_DP = 6f
+    private const val TOP_ALPHA_START_BELOW_HEADER_DP = 4f
+    private const val TOP_BLUR_RAMP_ABOVE_HEADER_DP = 44f
+    private const val TOP_ALPHA_END_ABOVE_HEADER_DP = 14f
+    private const val TOP_MAX_BLUR_DP = 28f
 
-    private const val BOTTOM_BLUR_START_ABOVE_NAV_DP = 86f
-    private const val BOTTOM_ALPHA_START_ABOVE_NAV_DP = 82f
+    // Keep clearBottom strictly below the resting last notification row (bottom spacer is
+    // navBarBottom + 94dp, NSSL bottom inset is ~16dp -> >= 8dp sharp clearance above blur start)
+    // and cleanly above the floating Clear-All button so scrolled-to-bottom cards stay 100% sharp.
+    private const val BOTTOM_BLUR_START_ABOVE_NAV_DP = 70f
+    private const val BOTTOM_ALPHA_START_ABOVE_NAV_DP = 66f
     private const val BOTTOM_MAX_BLUR_DP = 24f
 
-    private const val HORIZONTAL_BLUR_AGSL =
-        """
-        uniform shader inputShader;
-        uniform float uTopBlurStartY;
-        uniform float uTopBlurEndY;
-        uniform float uTopMaxRadius;
-        uniform float uBottomBlurStartY;
-        uniform float uBottomBlurEndY;
-        uniform float uBottomMaxRadius;
-
-        half4 main(float2 coord) {
-            float tTop = clamp((uTopBlurStartY - coord.y) / max(uTopBlurStartY - uTopBlurEndY, 1.0), 0.0, 1.0);
-            float tBot = clamp((coord.y - uBottomBlurStartY) / max(uBottomBlurEndY - uBottomBlurStartY, 1.0), 0.0, 1.0);
-            float rTop = pow(tTop, 1.15) * uTopMaxRadius;
-            float rBot = pow(tBot, 1.15) * uBottomMaxRadius;
-            float radius = max(rTop, rBot);
-            if (radius < 0.35) {
-                return inputShader.eval(coord);
-            }
-            float stepPx = radius / 8.0;
-            half4 sum = inputShader.eval(coord) * 0.12563;
-            sum += (inputShader.eval(coord + float2(stepPx * 1.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 1.0, 0.0))) * 0.11964;
-            sum += (inputShader.eval(coord + float2(stepPx * 2.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 2.0, 0.0))) * 0.10334;
-            sum += (inputShader.eval(coord + float2(stepPx * 3.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 3.0, 0.0))) * 0.08095;
-            sum += (inputShader.eval(coord + float2(stepPx * 4.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 4.0, 0.0))) * 0.05752;
-            sum += (inputShader.eval(coord + float2(stepPx * 5.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 5.0, 0.0))) * 0.03706;
-            sum += (inputShader.eval(coord + float2(stepPx * 6.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 6.0, 0.0))) * 0.02166;
-            sum += (inputShader.eval(coord + float2(stepPx * 7.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 7.0, 0.0))) * 0.01148;
-            sum += (inputShader.eval(coord + float2(stepPx * 8.0, 0.0)) + inputShader.eval(coord - float2(stepPx * 8.0, 0.0))) * 0.00552;
-            return sum;
-        }
-        """
-
-    private const val VERTICAL_BLUR_FADE_AGSL =
-        """
-        uniform shader inputShader;
-        uniform float uTopBlurStartY;
-        uniform float uTopBlurEndY;
-        uniform float uTopMaxRadius;
-        uniform float uTopAlphaStartY;
-        uniform float uTopAlphaEndY;
-        uniform float uBottomBlurStartY;
-        uniform float uBottomBlurEndY;
-        uniform float uBottomMaxRadius;
-        uniform float uBottomAlphaStartY;
-        uniform float uBottomAlphaEndY;
-
-        half4 main(float2 coord) {
-            if (coord.y <= uTopAlphaEndY || coord.y >= uBottomAlphaEndY) {
-                return half4(0.0);
-            }
-            float tTop = clamp((uTopBlurStartY - coord.y) / max(uTopBlurStartY - uTopBlurEndY, 1.0), 0.0, 1.0);
-            float tBot = clamp((coord.y - uBottomBlurStartY) / max(uBottomBlurEndY - uBottomBlurStartY, 1.0), 0.0, 1.0);
-            float rTop = pow(tTop, 1.15) * uTopMaxRadius;
-            float rBot = pow(tBot, 1.15) * uBottomMaxRadius;
-            float radius = max(rTop, rBot);
-
-            half4 color;
-            if (radius < 0.35) {
-                color = inputShader.eval(coord);
-            } else {
-                float stepPx = radius / 8.0;
-                color = inputShader.eval(coord) * 0.12563;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 1.0)) + inputShader.eval(coord - float2(0.0, stepPx * 1.0))) * 0.11964;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 2.0)) + inputShader.eval(coord - float2(0.0, stepPx * 2.0))) * 0.10334;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 3.0)) + inputShader.eval(coord - float2(0.0, stepPx * 3.0))) * 0.08095;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 4.0)) + inputShader.eval(coord - float2(0.0, stepPx * 4.0))) * 0.05752;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 5.0)) + inputShader.eval(coord - float2(0.0, stepPx * 5.0))) * 0.03706;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 6.0)) + inputShader.eval(coord - float2(0.0, stepPx * 6.0))) * 0.02166;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 7.0)) + inputShader.eval(coord - float2(0.0, stepPx * 7.0))) * 0.01148;
-                color += (inputShader.eval(coord + float2(0.0, stepPx * 8.0)) + inputShader.eval(coord - float2(0.0, stepPx * 8.0))) * 0.00552;
-            }
-
-            float aTopLin = clamp((coord.y - uTopAlphaEndY) / max(uTopAlphaStartY - uTopAlphaEndY, 1.0), 0.0, 1.0);
-            float aTop = pow(aTopLin, 1.35);
-
-            float aBotLin = clamp((uBottomAlphaEndY - coord.y) / max(uBottomAlphaEndY - uBottomAlphaStartY, 1.0), 0.0, 1.0);
-            float aBot = pow(aBotLin, 1.40);
-
-            return color * half(aTop * aBot);
-        }
-        """
-
-    private data class EdgeFadeCacheKey(
-        val topBlurStartPx: Int,
-        val bottomBlurStartPx: Int,
-        val viewportHeightPx: Int,
-        val densityMilli: Int,
-    )
-
-    private val effectCache = LinkedHashMap<EdgeFadeCacheKey, RenderEffect>(4, 0.75f, true)
-    private const val MAX_CACHE_SIZE = 4
+    /** Native 1.0x localized edge bands eliminate mosaic, layer-desync jitter, and scaled mask re-uploads. */
+    const val BAND_RENDER_SCALE = 1.0f
 
     fun computeClearZoneBounds(
         headerBottomPx: Float,
@@ -207,6 +111,79 @@ internal object AviumProgressiveEdgeFade {
         return true
     }
 
+    fun topBandPadPx(density: Float): Int =
+        AviumProgressiveBlur.computeEdgeBandPadPx(TOP_MAX_BLUR_DP * density)
+
+    fun bottomBandPadPx(density: Float): Int =
+        AviumProgressiveBlur.computeEdgeBandPadPx(BOTTOM_MAX_BLUR_DP * density)
+
+    fun createTopBandRenderEffect(
+        clearTopPx: Int,
+        headerBottomPx: Float,
+        density: Float,
+    ): RenderEffect? {
+        if (clearTopPx <= 1 || headerBottomPx <= 1f || density <= 0f) {
+            return null
+        }
+        val s = BAND_RENDER_SCALE
+        val topBlurStartY = clearTopPx.toFloat() * s
+        val topAlphaStartY =
+            (headerBottomPx + TOP_ALPHA_START_BELOW_HEADER_DP * density)
+                .coerceIn(16f * density, clearTopPx.toFloat()) * s
+        val topBlurEndY =
+            (headerBottomPx - TOP_BLUR_RAMP_ABOVE_HEADER_DP * density).coerceAtLeast(0f) * s
+        val topAlphaEndY =
+            (headerBottomPx - TOP_ALPHA_END_ABOVE_HEADER_DP * density)
+                .coerceAtLeast(headerBottomPx * 0.85f) * s
+        return AviumProgressiveBlur.createRenderEffect(
+            AviumProgressiveBlur.Config(
+                topBlurStartY = topBlurStartY,
+                topBlurEndY = topBlurEndY,
+                topMaxBlurPx = TOP_MAX_BLUR_DP * density * s,
+                topAlphaStartY = topAlphaStartY,
+                topAlphaEndY = topAlphaEndY,
+                topAlphaPower = 1.55f,
+                fadeTopAlpha = true,
+                blurCurvePower = 1.25f,
+                blurEnabled = true,
+            )
+        )
+    }
+
+    fun createBottomBandRenderEffect(
+        clearBottomPx: Int,
+        bottomBandTopPx: Int,
+        navBarBottomPx: Float,
+        viewportHeightPx: Int,
+        density: Float,
+    ): RenderEffect? {
+        if (viewportHeightPx <= clearBottomPx + 1 || density <= 0f) {
+            return null
+        }
+        val s = BAND_RENDER_SCALE
+        val localOffset = bottomBandTopPx.toFloat()
+        val bottomBlurStartLocal = (clearBottomPx - bottomBandTopPx).toFloat().coerceAtLeast(0f) * s
+        val bottomBlurEndLocal = (viewportHeightPx - bottomBandTopPx).toFloat() * s
+        val rawBottomAlphaStart =
+            (viewportHeightPx - navBarBottomPx - BOTTOM_ALPHA_START_ABOVE_NAV_DP * density)
+                .coerceAtLeast(clearBottomPx.toFloat())
+        val bottomAlphaStartLocal =
+            ((rawBottomAlphaStart - localOffset) * s).coerceAtLeast(bottomBlurStartLocal)
+        return AviumProgressiveBlur.createRenderEffect(
+            AviumProgressiveBlur.Config(
+                bottomBlurStartY = bottomBlurStartLocal,
+                bottomBlurEndY = bottomBlurEndLocal,
+                bottomMaxBlurPx = BOTTOM_MAX_BLUR_DP * density * s,
+                bottomAlphaStartY = bottomAlphaStartLocal,
+                bottomAlphaEndY = bottomBlurEndLocal,
+                bottomAlphaPower = 1.45f,
+                fadeBottomAlpha = true,
+                blurCurvePower = 1.45f,
+                blurEnabled = true,
+            )
+        )
+    }
+
     fun createRenderEffect(
         statusBarTopPx: Float,
         headerBottomPx: Float,
@@ -218,67 +195,37 @@ internal object AviumProgressiveEdgeFade {
             return null
         }
         val topBlurStartY = headerBottomPx + TOP_BLUR_BELOW_HEADER_DP * density
-        val topBlurEndY = 0f
         val topAlphaStartY = (headerBottomPx + TOP_ALPHA_START_BELOW_HEADER_DP * density)
             .coerceAtLeast(16f * density)
-        val topAlphaEndY = 0f
-        val topMaxRadius = TOP_MAX_BLUR_DP * density
-
-        val bottomBlurEndY = viewportHeightPx
         val bottomBlurStartY = (viewportHeightPx - navBarBottomPx - BOTTOM_BLUR_START_ABOVE_NAV_DP * density)
             .coerceAtLeast(topBlurStartY + 32f * density)
         val bottomAlphaStartY = (viewportHeightPx - navBarBottomPx - BOTTOM_ALPHA_START_ABOVE_NAV_DP * density)
             .coerceAtLeast(bottomBlurStartY)
-        val bottomAlphaEndY = viewportHeightPx
-        val bottomMaxRadius = BOTTOM_MAX_BLUR_DP * density
 
-        val cacheKey =
-            EdgeFadeCacheKey(
-                topBlurStartPx = topBlurStartY.roundToInt(),
-                bottomBlurStartPx = bottomBlurStartY.roundToInt(),
-                viewportHeightPx = viewportHeightPx.roundToInt(),
-                densityMilli = (density * 1000f).roundToInt(),
+        val topBlurEndY =
+            (headerBottomPx - TOP_BLUR_RAMP_ABOVE_HEADER_DP * density).coerceAtLeast(0f)
+        val topAlphaEndY =
+            (headerBottomPx - TOP_ALPHA_END_ABOVE_HEADER_DP * density)
+                .coerceAtLeast(headerBottomPx * 0.85f)
+        return AviumProgressiveBlur.createRenderEffect(
+            AviumProgressiveBlur.Config(
+                topBlurStartY = topBlurStartY,
+                topBlurEndY = topBlurEndY,
+                topMaxBlurPx = TOP_MAX_BLUR_DP * density,
+                topAlphaStartY = topAlphaStartY,
+                topAlphaEndY = topAlphaEndY,
+                topAlphaPower = 1.55f,
+                fadeTopAlpha = true,
+                bottomBlurStartY = bottomBlurStartY,
+                bottomBlurEndY = viewportHeightPx,
+                bottomMaxBlurPx = BOTTOM_MAX_BLUR_DP * density,
+                bottomAlphaStartY = bottomAlphaStartY,
+                bottomAlphaEndY = viewportHeightPx,
+                bottomAlphaPower = 1.45f,
+                fadeBottomAlpha = true,
+                blurCurvePower = 1.25f,
+                blurEnabled = true,
             )
-        synchronized(effectCache) {
-            effectCache[cacheKey]?.let { return it }
-        }
-
-        val created =
-            runCatching {
-                val hShader =
-                    RuntimeShader(HORIZONTAL_BLUR_AGSL).apply {
-                        setFloatUniform("uTopBlurStartY", topBlurStartY)
-                        setFloatUniform("uTopBlurEndY", topBlurEndY)
-                        setFloatUniform("uTopMaxRadius", topMaxRadius)
-                        setFloatUniform("uBottomBlurStartY", bottomBlurStartY)
-                        setFloatUniform("uBottomBlurEndY", bottomBlurEndY)
-                        setFloatUniform("uBottomMaxRadius", bottomMaxRadius)
-                    }
-                val vShader =
-                    RuntimeShader(VERTICAL_BLUR_FADE_AGSL).apply {
-                        setFloatUniform("uTopBlurStartY", topBlurStartY)
-                        setFloatUniform("uTopBlurEndY", topBlurEndY)
-                        setFloatUniform("uTopMaxRadius", topMaxRadius)
-                        setFloatUniform("uTopAlphaStartY", topAlphaStartY)
-                        setFloatUniform("uTopAlphaEndY", topAlphaEndY)
-                        setFloatUniform("uBottomBlurStartY", bottomBlurStartY)
-                        setFloatUniform("uBottomBlurEndY", bottomBlurEndY)
-                        setFloatUniform("uBottomMaxRadius", bottomMaxRadius)
-                        setFloatUniform("uBottomAlphaStartY", bottomAlphaStartY)
-                        setFloatUniform("uBottomAlphaEndY", bottomAlphaEndY)
-                    }
-                val hEffect = RenderEffect.createRuntimeShaderEffect(hShader, "inputShader")
-                val vEffect = RenderEffect.createRuntimeShaderEffect(vShader, "inputShader")
-                RenderEffect.createChainEffect(vEffect, hEffect)
-            }.getOrNull() ?: return null
-
-        synchronized(effectCache) {
-            effectCache[cacheKey] = created
-            if (effectCache.size > MAX_CACHE_SIZE) {
-                val oldest = effectCache.entries.iterator().next().key
-                effectCache.remove(oldest)
-            }
-        }
-        return created
+        )
     }
 }
