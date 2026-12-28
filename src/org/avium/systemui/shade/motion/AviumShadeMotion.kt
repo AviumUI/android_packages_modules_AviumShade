@@ -262,7 +262,7 @@ internal fun rememberAviumChasingScrimAlphaTarget(
                             } else if (scrimMidHideCaught[0]) {
                                 1f
                             } else {
-                                (ts.progress / 0.55f).coerceIn(0f, 1f)
+                                (ts.progress / 0.24f).coerceIn(0f, 1f)
                             }
                         }
                         ts.fromContent == overlayKey -> {
