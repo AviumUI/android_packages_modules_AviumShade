@@ -330,7 +330,7 @@ internal fun AviumDualShadeWindowBlur(
                 } else if (blurMidHideCaught[0]) {
                     Triple(1f, resolvedMaxR, 0f)
                 } else {
-                    val frac = (p / 0.55f).coerceIn(0f, 1f)
+                    val frac = (p / 0.24f).coerceIn(0f, 1f)
                     val sb = 1f - smoothStep(0.12f, 0.34f, p)
                     Triple(frac, (resolvedMaxR * frac).coerceAtMost(resolvedMaxR), sb)
                 }
