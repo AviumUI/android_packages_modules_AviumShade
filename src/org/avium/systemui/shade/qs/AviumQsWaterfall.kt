@@ -179,7 +179,35 @@ internal fun rememberAviumWaterfallRowState(
                     if (yDpPos.floatValue != offY) yDpPos.floatValue = offY
                     if (alphaPos.floatValue != offA) alphaPos.floatValue = offA
                     if (scalePos.floatValue != offS) scalePos.floatValue = offS
-                    snapshotFlow { currentIsActive() }.first { it }
+                    snapshotFlow {
+                        if (currentIsActive()) {
+                            true
+                        } else {
+                            val pNow = progressProvider()
+                            val nowVis = AviumWaterfallPhysics.targetAlpha(pNow) > 0.5f
+                            nowVis != prevVisible
+                        }
+                    }.first { it }
+                    if (currentIsActive()) {
+                        val wakeRaw = progressProvider()
+                        val rWake = currentRowIndex
+                        val msWake = currentMinScale
+                        val wakeY = AviumWaterfallPhysics.targetY(wakeRaw, rWake)
+                        val wakeA = AviumWaterfallPhysics.targetAlpha(wakeRaw)
+                        val wakeS = if (wakeA > 0.5f) 1f else msWake
+                        y = wakeY
+                        yVel = 0f
+                        a = wakeA
+                        aVel = 0f
+                        s = wakeS
+                        sVel = 0f
+                        prevVisible = wakeA > 0.5f
+                        launchAfterNanos = 0L
+                        lastNanos = 0L
+                        if (yDpPos.floatValue != wakeY) yDpPos.floatValue = wakeY
+                        if (alphaPos.floatValue != wakeA) alphaPos.floatValue = wakeA
+                        if (scalePos.floatValue != wakeS) scalePos.floatValue = wakeS
+                    }
                     continue
                 }
                 val r = currentRowIndex

@@ -5,7 +5,9 @@
 
 package org.avium.systemui.shade.qs
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.clickable
@@ -223,7 +225,14 @@ internal fun ContentScope.AviumModular2DQsGrid(
         val dragStartPageRef = remember { intArrayOf(0) }
         val currentPageCount by rememberUpdatedState(pageCount)
 
-        val snapSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+        val snapSpec =
+            remember {
+                spring<Float>(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 420f,
+                    visibilityThreshold = 0.5f,
+                )
+            }
 
         val scrollableState =
             rememberScrollableState { delta ->
@@ -274,18 +283,20 @@ internal fun ContentScope.AviumModular2DQsGrid(
                         val maxVel = stride * 5.5f
                         val clampedVel = initialVelocity.coerceIn(-maxVel, maxVel)
 
+                        val maxOffset = lastPage * stride
                         inFlingRef[0] = true
                         try {
-                            var prev = currentOffset
                             animate(
                                 initialValue = currentOffset,
                                 targetValue = targetOffset,
                                 initialVelocity = clampedVel,
                                 animationSpec = snapSpec,
                             ) { value, _ ->
-                                val delta = value - prev
-                                prev = value
-                                scrollBy(delta)
+                                val clampedValue = value.coerceIn(0f, maxOffset)
+                                val delta = clampedValue - rawOffsetRef[0]
+                                if (delta != 0f) {
+                                    scrollBy(delta)
+                                }
                             }
                             rawOffsetRef[0] = targetOffset
                             scrollOffsetPx.floatValue = targetOffset
@@ -307,19 +318,21 @@ internal fun ContentScope.AviumModular2DQsGrid(
                         val targetPage = targetRaw.coerceIn(0, count - 1)
                         val targetOffset = targetPage * stride
                         scope.launch {
+                            val maxOffset = (count - 1) * stride
                             scrollableState.scroll {
                                 inFlingRef[0] = true
                                 hasDragStartRef[0] = false
                                 try {
-                                    var prev = rawOffsetRef[0]
                                     animate(
-                                        initialValue = prev,
+                                        initialValue = rawOffsetRef[0],
                                         targetValue = targetOffset,
                                         animationSpec = snapSpec,
                                     ) { value, _ ->
-                                        val delta = value - prev
-                                        prev = value
-                                        scrollBy(delta)
+                                        val clampedValue = value.coerceIn(0f, maxOffset)
+                                        val delta = clampedValue - rawOffsetRef[0]
+                                        if (delta != 0f) {
+                                            scrollBy(delta)
+                                        }
                                     }
                                     rawOffsetRef[0] = targetOffset
                                     scrollOffsetPx.floatValue = targetOffset
