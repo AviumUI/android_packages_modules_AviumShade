@@ -103,6 +103,19 @@ class AviumNotificationPolicyImpl : AviumNotificationPolicy {
 
     override fun shouldSuppressHeadsUpInQuickSettings(): Boolean = true
 
+    override fun isLockscreenCompactModeSupported(): Boolean = true
+
+    override fun shouldUseLockscreenBloomMotion(
+        isOnLockscreen: Boolean,
+        isCompactDeckExpanded: Boolean,
+    ): Boolean {
+        // Plan A (full ConstrainedNotificationStack on Lockscreen) uses smooth critically-damped
+        // lockscreen bloom/recede motion during Lockscreen <-> Shade transitions. When Plan B
+        // expands from its compact stacked deck, AviumLockscreenHost owns the spring enter/exit
+        // choreography, so suppress redundant bloom to prevent double-alpha/double-scale artifacts.
+        return isOnLockscreen && !isCompactDeckExpanded
+    }
+
     private companion object {
         const val APPEAR_LEAD_IN_DELAY_MS = 30L
         const val MIN_APPEAR_DURATION_MS = 420L

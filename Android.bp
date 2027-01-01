@@ -66,5 +66,8 @@ android_library {
         "kotlinx_coroutines",
         "kotlinx_coroutines_android",
     ],
-    visibility: ["//frameworks/base/packages/SystemUI:__subpackages__"],
+    visibility: [
+        "//frameworks/base/packages/SystemUI:__subpackages__",
+        "//packages/apps/AviumSystemUI:__subpackages__",
+    ],
 }
