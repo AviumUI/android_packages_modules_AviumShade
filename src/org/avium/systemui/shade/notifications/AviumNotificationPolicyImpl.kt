@@ -17,18 +17,18 @@
 package org.avium.systemui.shade.notifications
 
 import android.view.animation.PathInterpolator
-import com.android.systemui.qs.panels.ui.compose.AviumNotificationAppearState
-import com.android.systemui.qs.panels.ui.compose.AviumNotificationPolicy
 import kotlin.math.min
+import org.avium.systemui.plugin.shade.ShadeNotificationAppearState
+import org.avium.systemui.plugin.shade.ShadeNotificationPolicy
 
 /**
- * Standalone notification card appearance & motion policy inside `packages/modules/AviumShade`.
+ * Standalone notification card appearance & motion policy inside `AviumShadePlugin`.
  *
  * Keeps all notification translucent rules and appear-animation choreography (curves, delays,
  * durations, scaling, vertical glide, and opacity fade) decoupled from `SystemUI-core` so future
- * UX tuning only recompiles `AviumShade`.
+ * UX tuning only recompiles `AviumShadePlugin`.
  */
-class AviumNotificationPolicyImpl : AviumNotificationPolicy {
+class AviumNotificationPolicyImpl : ShadeNotificationPolicy {
     // Material 3 Emphasized Decelerate curve for smooth, organic card bloom.
     private val appearInterpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
 
@@ -73,7 +73,7 @@ class AviumNotificationPolicyImpl : AviumNotificationPolicy {
     override fun evaluateAppearFrame(
         rawFraction: Float,
         travelPx: Float,
-        outState: AviumNotificationAppearState,
+        outState: ShadeNotificationAppearState,
     ) {
         val raw = rawFraction.coerceIn(0f, 1f)
         val eased = appearInterpolator.getInterpolation(raw)

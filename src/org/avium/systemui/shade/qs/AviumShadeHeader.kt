@@ -16,14 +16,15 @@
 
 package org.avium.systemui.shade.qs
 
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,11 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -45,40 +43,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.android.compose.animation.Expandable
-import com.android.compose.ui.graphics.painter.rememberDrawablePainter
-import com.android.compose.theme.LocalAndroidColorScheme
-import com.android.systemui.animation.Expandable as SysUiExpandable
-import com.android.systemui.common.shared.model.Icon as SysUiIcon
-import com.android.systemui.common.ui.compose.load
-import com.android.systemui.common.ui.icons.Dashboard2Edit
-import com.android.systemui.common.ui.icons.Dashboard2Gear
-import com.android.systemui.compose.modifiers.sysuiResTag
-import com.android.systemui.lifecycle.rememberViewModel
-import com.android.systemui.qs.footer.ui.viewmodel.FooterActionsButtonViewModel
-import com.android.systemui.qs.panels.ui.compose.Tooltip
-import com.android.systemui.qs.panels.ui.compose.toolbar.IconButtonDimensions
-import com.android.systemui.qs.panels.ui.compose.toolbar.PowerMenu
-import com.android.systemui.qs.panels.ui.viewmodel.toolbar.ToolbarViewModel
-import com.android.systemui.res.R
-import com.android.systemui.scene.shared.flag.SceneContainerFlag
-import com.android.systemui.shade.shared.flag.DualShadeFlag
 import org.avium.systemui.shade.R as ShadeR
-import org.avium.systemui.shade.dagger.AviumShadeDialogServices
+import org.avium.systemui.shade.ui.AviumDashboard2GearIcon
+import org.avium.systemui.shade.ui.AviumHostSlotView
+import org.avium.systemui.shade.ui.AviumTileDefaults
+import org.avium.systemui.shade.ui.AviumTooltip
+import org.avium.systemui.shade.ui.LocalAviumShadeHost
+import org.avium.systemui.shade.ui.LocalAviumSurfaceColors
 
 internal fun isAviumCompactPhoneLandscape(screenWidthDp: Int, screenHeightDp: Int): Boolean =
     screenWidthDp > screenHeightDp && screenHeightDp < 500
@@ -98,19 +82,19 @@ internal fun isAviumPhoneLandscape(): Boolean {
  */
 @Composable
 internal fun AviumQuickSettingsHeader(
-    actions: @Composable () -> Unit,
-    statusRow: @Composable () -> Unit,
-    carrier: (@Composable () -> Unit)? = null,
-    statusIcons: (@Composable () -> Unit)? = null,
+    actionsSlot: View?,
+    statusRowSlot: View?,
+    carrierSlot: View? = null,
+    statusIconsSlot: View? = null,
     modifier: Modifier = Modifier,
 ) {
-    if (carrier == null || statusIcons == null) {
+    if (carrierSlot == null || statusIconsSlot == null) {
         Column(
             modifier = modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            actions()
-            statusRow()
+            AviumHostSlotView(slotView = actionsSlot, fillWidth = true)
+            AviumHostSlotView(slotView = statusRowSlot, fillWidth = true)
         }
         return
     }
@@ -118,13 +102,17 @@ internal fun AviumQuickSettingsHeader(
     val isPhoneLandscape = isAviumPhoneLandscape()
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
 
-    // Single stable Layout keeps `actions` (and its EditModeButtonViewModel), `carrier`, and
-    // `statusIcons` alive across portrait <-> landscape rotations with zero viewmodel re-init.
     Layout(
         content = {
-            Box(contentAlignment = Alignment.CenterStart) { actions() }
-            Box(contentAlignment = Alignment.CenterStart) { carrier() }
-            Box(contentAlignment = Alignment.CenterEnd) { statusIcons() }
+            Box(contentAlignment = Alignment.CenterStart) {
+                AviumHostSlotView(slotView = actionsSlot, fillWidth = !isPhoneLandscape)
+            }
+            Box(contentAlignment = Alignment.CenterStart) {
+                AviumHostSlotView(slotView = carrierSlot)
+            }
+            Box(contentAlignment = Alignment.CenterEnd) {
+                AviumHostSlotView(slotView = statusIconsSlot)
+            }
             Box(Modifier.width(1.dp).height(14.dp).background(dividerColor))
         },
         modifier = modifier.fillMaxWidth(),
@@ -192,353 +180,63 @@ internal fun AviumQuickSettingsHeader(
 }
 
 @Composable
-internal fun AviumCompactHeaderToolbar(
-    viewModel: ToolbarViewModel,
-    isFullyVisible: () -> Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val isPhoneLandscape = isAviumPhoneLandscape()
-    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-    val buttonSize = if (isPhoneLandscape) 34.dp else 38.dp
-    val iconSize = if (isPhoneLandscape) 17.dp else 19.dp
-
-    Row(
-        modifier =
-            if (isPhoneLandscape) {
-                modifier.wrapContentWidth().height(buttonSize)
-            } else {
-                modifier.fillMaxWidth().height(buttonSize)
-            },
-        horizontalArrangement =
-            if (isPhoneLandscape) Arrangement.End else Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Left: Circular neutral Edit button (portrait only; disabled in phone landscape)
-        val editModeButtonViewModel =
-            rememberViewModel("AviumToolbar.Compact") {
-                viewModel.editModeButtonViewModelFactory.create()
-            }
-        if (!isPhoneLandscape && editModeButtonViewModel.isEditButtonVisible) {
-            val editInteractionSource = remember { MutableInteractionSource() }
-            val editLabel = stringResource(id = R.string.accessibility_quick_settings_edit)
-            Tooltip(text = editLabel) { tooltipMod ->
-                IconButton(
-                    onClick = editModeButtonViewModel::onButtonClick,
-                    interactionSource = editInteractionSource,
-                    shape = CircleShape,
-                    colors =
-                        IconButtonDefaults.iconButtonColors(
-                            containerColor = Color.Transparent,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    modifier =
-                        tooltipMod
-                            .sysuiResTag("qs_edit_mode_button")
-                            .size(buttonSize)
-                            .pointerHoverIcon(PointerIcon.Hand),
-                ) {
-                    Box(
-                        modifier =
-                            Modifier.size(buttonSize)
-                                .background(
-                                    color = LocalAndroidColorScheme.current.surfaceEffect1,
-                                    shape = CircleShape,
-                                )
-                                .border(width = 1.dp, color = borderColor, shape = CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Dashboard2Edit,
-                            contentDescription = editLabel,
-                            modifier = Modifier.size(iconSize),
-                        )
-                    }
-                }
-            }
-        } else if (!isPhoneLandscape) {
-            Box(Modifier.size(buttonSize))
-        }
-
-        // Right: UserSwitcher (if multi-user) + ShadeSettings + Settings + neutral Power
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AviumToolbarModelButton(
-                model = viewModel.userSwitcherViewModel,
-                modifier = Modifier.sysuiResTag("multi_user_switch"),
-                iconColor = Color.Unspecified,
-                useIconColorProtection = true,
-                buttonSize = buttonSize,
-                iconSize = iconSize,
-                borderColor = borderColor,
-            )
-
-            AviumShadeSettingsButton(
-                useIconColorProtection = true,
-                buttonSize = buttonSize,
-                iconSize = iconSize,
-                borderColor = borderColor,
-            )
-
-            AviumToolbarModelButton(
-                model = viewModel.settingsButtonViewModel,
-                modifier = Modifier.sysuiResTag("settings_button_container"),
-                useIconColorProtection = true,
-                buttonSize = buttonSize,
-                iconSize = iconSize,
-                borderColor = borderColor,
-            )
-
-            if (viewModel.useInlinePowerMenu) {
-                val powerState = viewModel.powerMenuToggleButtonUiState
-                val powerLabel = stringResource(id = R.string.accessibility_quick_settings_power_menu)
-                Box {
-                    Tooltip(text = powerLabel) { tooltipMod ->
-                    IconButton(
-                        onClick = powerState.onClick,
-                        shape = CircleShape,
-                        colors =
-                            IconButtonDefaults.iconButtonColors(
-                                containerColor = Color.Transparent,
-                                contentColor =
-                                    if (powerState.isSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                            ),
-                        modifier =
-                            tooltipMod
-                                .sysuiResTag("pm_lite")
-                                .size(buttonSize)
-                                .pointerHoverIcon(PointerIcon.Hand),
-                    ) {
-                        Box(
-                            modifier =
-                                Modifier.size(buttonSize)
-                                    .background(
-                                        color =
-                                            if (powerState.isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                LocalAndroidColorScheme.current.surfaceEffect1
-                                            },
-                                        shape = CircleShape,
-                                    )
-                                    .border(width = 1.dp, color = borderColor, shape = CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(android.R.drawable.ic_lock_power_off),
-                                contentDescription =
-                                    stringResource(R.string.accessibility_quick_settings_power_menu),
-                                modifier = Modifier.size(iconSize),
-                            )
-                        }
-                    }
-                    }
-                    if (viewModel.isInlinePowerMenuVisible) {
-                        PowerMenu(
-                            viewModelFactory = viewModel.powerMenuViewModelFactory,
-                            onDismiss = viewModel::onPowerMenuDismissed,
-                        )
-                    }
-                }
-            } else {
-                AviumToolbarModelButton(
-                    model = viewModel.powerButtonViewModel,
-                    modifier = Modifier.sysuiResTag("pm_lite"),
-                    useIconColorProtection = true,
-                    buttonSize = buttonSize,
-                    iconSize = iconSize,
-                    borderColor = borderColor,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun AviumShadeSettingsButton(
-    useIconColorProtection: Boolean = false,
+    onClicked: (View) -> Unit,
+    useIconColorProtection: Boolean = true,
     buttonSize: Dp? = null,
     iconSize: Dp? = null,
     borderColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
-    val showShadeSettings =
-        SceneContainerFlag.isEnabled &&
-            DualShadeFlag.isEnabled &&
-            LocalResources.current.getBoolean(
-                com.android.settingslib.R.bool.config_useDualShadeSetting
+    val host = LocalAviumShadeHost.current
+    if (!host.isDualShadeSettingsEnabled()) return
+
+    val anchorView = LocalView.current
+    val isPhoneLandscape = isAviumPhoneLandscape()
+    val resolvedButtonSize = buttonSize ?: if (isPhoneLandscape) 34.dp else 38.dp
+    val resolvedIconSize = iconSize ?: if (isPhoneLandscape) 17.dp else 19.dp
+    val resolvedBorderColor =
+        borderColor ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+    val contentDesc = stringResource(ShadeR.string.avium_qs_shade_settings)
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor =
+        if (useIconColorProtection) LocalAviumSurfaceColors.current.surfaceEffect1
+        else Color.Transparent
+    val iconColor = MaterialTheme.colorScheme.onSurface
+
+    AviumTooltip(text = contentDesc) { tooltipMod ->
+        Box(
+            modifier =
+                modifier
+                    .then(tooltipMod)
+                    .size(resolvedButtonSize)
+                    .clip(CircleShape)
+                    .background(bgColor, CircleShape)
+                    .border(width = 1.dp, color = resolvedBorderColor, shape = CircleShape)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .indication(
+                        interactionSource,
+                        ripple(focusRingShape = CircleShape, radius = resolvedButtonSize / 2),
+                    )
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = contentDesc,
+                        onClick = { onClicked(anchorView) },
+                    )
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = contentDesc
+                    },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = AviumDashboard2GearIcon,
+                contentDescription = contentDesc,
+                modifier = Modifier.size(resolvedIconSize),
+                tint = iconColor,
             )
-    if (!showShadeSettings) return
-
-    AviumToolbarVectorButton(
-        imageVector = Dashboard2Gear,
-        contentDescription = stringResource(ShadeR.string.avium_qs_shade_settings),
-        onClick = { expandable -> AviumShadeDialogServices.startShadeSettings(expandable) },
-        modifier = modifier.sysuiResTag("shade_settings_button_container"),
-        useIconColorProtection = useIconColorProtection,
-        buttonSize = buttonSize,
-        iconSize = iconSize,
-        borderColor = borderColor,
-    )
-}
-
-@Composable
-private fun AviumToolbarModelButton(
-    model: FooterActionsButtonViewModel?,
-    modifier: Modifier = Modifier,
-    iconColor: Color = MaterialTheme.colorScheme.onSurface,
-    useIconColorProtection: Boolean = false,
-    buttonSize: Dp? = null,
-    iconSize: Dp? = null,
-    borderColor: Color? = null,
-) {
-    if (model == null) return
-    val interactionSource = remember { MutableInteractionSource() }
-    val minSize = buttonSize ?: IconButtonDimensions.MinimumSize
-    val bgSize = buttonSize ?: IconButtonDimensions.ColoredBackgroundSize
-    val resolvedIconSize = iconSize ?: IconButtonDimensions.IconSize
-
-    val protectionColor =
-        if (useIconColorProtection) LocalAndroidColorScheme.current.surfaceEffect1
-        else Color.Transparent
-    val icon = model.icon
-    val cd = icon.contentDescription?.load()
-
-    Tooltip(text = cd.orEmpty(), enabled = !cd.isNullOrBlank()) { tooltipMod ->
-        Expandable(
-            color = protectionColor,
-            shape = CircleShape,
-            onClick = model.onClick,
-            modifier =
-                modifier
-                    .then(tooltipMod)
-                    .then(
-                        if (buttonSize != null) {
-                            Modifier.size(buttonSize)
-                        } else {
-                            Modifier.sizeIn(minHeight = minSize, minWidth = minSize)
-                                .aspectRatio(1.0F)
-                                .wrapContentSize()
-                        }
-                    )
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .semantics { role = Role.Button }
-                    .clip(CircleShape),
-            useModifierBasedImplementation = true,
-            interactionSource = interactionSource,
-        ) {
-            Box(
-                modifier =
-                    Modifier.size(bgSize)
-                        .then(
-                            if (borderColor != null) {
-                                Modifier.border(width = 1.dp, color = borderColor, shape = CircleShape)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .indication(
-                            interactionSource,
-                            ripple(focusRingShape = CircleShape, radius = bgSize / 2),
-                        ),
-                contentAlignment = Alignment.Center,
-            ) {
-                when (icon) {
-                    is SysUiIcon.Loaded ->
-                        Icon(
-                            painter = rememberDrawablePainter(icon.drawable),
-                            contentDescription = cd,
-                            modifier = Modifier.size(resolvedIconSize),
-                            tint = iconColor,
-                        )
-                    is SysUiIcon.Resource ->
-                        Icon(
-                            painter = painterResource(icon.resId),
-                            contentDescription = cd,
-                            modifier = Modifier.size(resolvedIconSize),
-                            tint = iconColor,
-                        )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AviumToolbarVectorButton(
-    imageVector: ImageVector,
-    contentDescription: String?,
-    onClick: (SysUiExpandable) -> Unit,
-    modifier: Modifier = Modifier,
-    iconColor: Color = MaterialTheme.colorScheme.onSurface,
-    useIconColorProtection: Boolean = false,
-    buttonSize: Dp? = null,
-    iconSize: Dp? = null,
-    borderColor: Color? = null,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val minSize = buttonSize ?: IconButtonDimensions.MinimumSize
-    val bgSize = buttonSize ?: IconButtonDimensions.ColoredBackgroundSize
-    val resolvedIconSize = iconSize ?: IconButtonDimensions.IconSize
-
-    val protectionColor =
-        if (useIconColorProtection) LocalAndroidColorScheme.current.surfaceEffect1
-        else Color.Transparent
-
-    Tooltip(
-        text = contentDescription.orEmpty(),
-        enabled = !contentDescription.isNullOrBlank(),
-    ) { tooltipMod ->
-        Expandable(
-            color = protectionColor,
-            shape = CircleShape,
-            onClick = onClick,
-            modifier =
-                modifier
-                    .then(tooltipMod)
-                    .then(
-                        if (buttonSize != null) {
-                            Modifier.size(buttonSize)
-                        } else {
-                            Modifier.sizeIn(minHeight = minSize, minWidth = minSize)
-                                .aspectRatio(1.0F)
-                                .wrapContentSize()
-                        }
-                    )
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .semantics { role = Role.Button }
-                    .clip(CircleShape),
-            useModifierBasedImplementation = true,
-            interactionSource = interactionSource,
-        ) {
-            Box(
-                modifier =
-                    Modifier.size(bgSize)
-                        .then(
-                            if (borderColor != null) {
-                                Modifier.border(width = 1.dp, color = borderColor, shape = CircleShape)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .indication(
-                            interactionSource,
-                            ripple(focusRingShape = CircleShape, radius = bgSize / 2),
-                        ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = imageVector,
-                    contentDescription = contentDescription,
-                    modifier = Modifier.size(resolvedIconSize),
-                    tint = iconColor,
-                )
-            }
         }
     }
 }

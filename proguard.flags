@@ -1,0 +1,14 @@
+# Keep plugin entrypoint instantiated reflectively by AviumPluginLoader
+-keep class org.avium.systemui.shade.AviumShadePluginImpl {
+    public <init>();
+}
+
+# Keep Kotlin coroutines ServiceLoader & Main dispatcher
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keep class * implements kotlinx.coroutines.internal.MainDispatcherFactory { *; }
+-keep class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keep class * implements kotlinx.coroutines.CoroutineExceptionHandler { *; }
+
+-dontwarn kotlin.reflect.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**

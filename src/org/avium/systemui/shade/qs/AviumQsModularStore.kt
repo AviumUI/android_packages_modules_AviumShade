@@ -14,16 +14,17 @@ import android.os.UserHandle
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import com.android.systemui.qs.panels.ui.viewmodel.TileViewModel
-import com.android.systemui.qs.pipeline.shared.TileSpec
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.concurrent.CopyOnWriteArraySet
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.avium.systemui.plugin.shade.ShadeModularStoreListener
+import org.avium.systemui.plugin.shade.ShadeTileSnapshot
 
 // ============================================================================
 // Avium Modular 2D Quick Settings Grid Engine & Settings Persistence
@@ -146,9 +147,27 @@ object AviumQsModularStore {
 
     private val lock = Any()
     @Volatile private var observerInitialized = false
+    private var registeredAppContext: Context? = null
+    private var contentObserver: ContentObserver? = null
+    private var userSwitchReceiver: BroadcastReceiver? = null
     private val sharedStateFlow = MutableStateFlow(AviumQsModularState.Default)
     private val undoStack = ArrayDeque<AviumQsModularState>()
+    private val listeners = CopyOnWriteArraySet<ShadeModularStoreListener>()
     private const val MAX_UNDO_HISTORY = 16
+
+    fun addListener(listener: ShadeModularStoreListener) {
+        listeners.add(listener)
+    }
+
+    fun removeListener(listener: ShadeModularStoreListener) {
+        listeners.remove(listener)
+    }
+
+    private fun notifyListeners() {
+        for (listener in listeners) {
+            runCatching { listener.onModularStoreChanged() }
+        }
+    }
 
     fun observe(context: Context): StateFlow<AviumQsModularState> {
         ensureObserverRegistered(context.applicationContext ?: context)
@@ -170,7 +189,11 @@ object AviumQsModularStore {
             val observer =
                 object : ContentObserver(Handler(Looper.getMainLooper())) {
                     override fun onChange(selfChange: Boolean) {
-                        sharedStateFlow.value = read(appContext)
+                        val updated = read(appContext)
+                        if (sharedStateFlow.value != updated) {
+                            sharedStateFlow.value = updated
+                            notifyListeners()
+                        }
                     }
                 }
             try {
@@ -183,6 +206,7 @@ object AviumQsModularStore {
                     override fun onReceive(ctx: Context?, intent: Intent?) {
                         synchronized(lock) { undoStack.clear() }
                         sharedStateFlow.value = read(appContext)
+                        notifyListeners()
                     }
                 }
             runCatching {
@@ -192,7 +216,32 @@ object AviumQsModularStore {
                     Context.RECEIVER_NOT_EXPORTED,
                 )
             }
+            registeredAppContext = appContext
+            contentObserver = observer
+            userSwitchReceiver = userReceiver
             observerInitialized = true
+        }
+    }
+
+    fun clearListenersAndUnregister() {
+        listeners.clear()
+        synchronized(lock) {
+            val appCtx = registeredAppContext
+            val obs = contentObserver
+            val rec = userSwitchReceiver
+            registeredAppContext = null
+            contentObserver = null
+            userSwitchReceiver = null
+            observerInitialized = false
+            undoStack.clear()
+            if (appCtx != null) {
+                if (obs != null) {
+                    runCatching { appCtx.contentResolver.unregisterContentObserver(obs) }
+                }
+                if (rec != null) {
+                    runCatching { appCtx.unregisterReceiver(rec) }
+                }
+            }
         }
     }
 
@@ -231,6 +280,7 @@ object AviumQsModularStore {
         } catch (_: Throwable) {
             // Ignore write errors in restricted states.
         }
+        notifyListeners()
     }
 
     fun undo(context: Context) {
@@ -258,6 +308,7 @@ object AviumQsModularStore {
         } catch (_: Throwable) {
             // Ignore reset errors in restricted states.
         }
+        notifyListeners()
     }
 }
 
@@ -281,7 +332,7 @@ sealed interface QsModularGridSlot {
     }
 
     data class RegularTile(
-        val tile: TileViewModel,
+        val tile: ShadeTileSnapshot,
         override val colSpan: Int,
     ) : QsModularGridSlot {
         override val rowSpan: Int = 1
@@ -300,12 +351,11 @@ data class PlacedQsSlot(
 
 fun reconcileModularQsSlots(
     state: AviumQsModularState,
-    tiles: List<TileViewModel>,
-    largeTiles: Set<TileSpec>,
+    tiles: List<ShadeTileSnapshot>,
     largeTilesSpan: Int,
     columns: Int,
 ): List<QsModularGridSlot> {
-    val tileMap = tiles.associateBy { it.spec.spec }
+    val tileMap = tiles.associateBy { it.spec }
     val placedSpecs = mutableSetOf<String>()
     val result = mutableListOf<QsModularGridSlot>()
 
@@ -323,20 +373,20 @@ fun reconcileModularQsSlots(
                 }
             }
             is AviumQsLayoutEntry.Tile -> {
-                val vm = tileMap[entry.spec]
-                if (vm != null && placedSpecs.add(entry.spec)) {
+                val tile = tileMap[entry.spec]
+                if (tile != null && placedSpecs.add(entry.spec)) {
                     val span =
-                        if (vm.spec in largeTiles) largeTilesSpan.coerceIn(1, columns) else 1
-                    result.add(QsModularGridSlot.RegularTile(tile = vm, colSpan = span))
+                        if (tile.isLarge) largeTilesSpan.coerceIn(1, columns) else 1
+                    result.add(QsModularGridSlot.RegularTile(tile = tile, colSpan = span))
                 }
             }
         }
     }
 
-    for (vm in tiles) {
-        if (placedSpecs.add(vm.spec.spec)) {
-            val span = if (vm.spec in largeTiles) largeTilesSpan.coerceIn(1, columns) else 1
-            result.add(QsModularGridSlot.RegularTile(tile = vm, colSpan = span))
+    for (tile in tiles) {
+        if (placedSpecs.add(tile.spec)) {
+            val span = if (tile.isLarge) largeTilesSpan.coerceIn(1, columns) else 1
+            result.add(QsModularGridSlot.RegularTile(tile = tile, colSpan = span))
         }
     }
     return result
@@ -482,7 +532,6 @@ fun Modular2DGrid(
         }
     }
 }
-
 
 data class Placed2DCell<T>(
     val item: T,

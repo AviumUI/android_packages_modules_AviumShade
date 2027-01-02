@@ -1,34 +1,61 @@
 /*
  * Copyright (C) 2026 The AviumUI Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
+
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package org.avium.systemui.shade.qs
 
+import android.content.Intent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,89 +71,73 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.pageLeft
 import androidx.compose.ui.semantics.pageRight
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.android.compose.animation.scene.ContentScope
-import com.android.compose.animation.scene.OverlayKey
-import com.android.compose.modifiers.padding as lambdaPadding
-import com.android.systemui.compose.modifiers.sysuiResTag
-import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
-import com.android.systemui.qs.panels.shared.model.SizedTileImpl
-import com.android.systemui.qs.panels.ui.compose.LocalQsTileBaseRowIndex
-import com.android.systemui.qs.panels.ui.compose.Tooltip
-import com.android.systemui.qs.panels.ui.compose.QsModularWidgetRenderers
-import com.android.systemui.qs.panels.ui.compose.bounceableInfo
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.Tile
-import com.android.systemui.qs.panels.ui.viewmodel.BounceableTileViewModel
-import com.android.systemui.qs.panels.ui.viewmodel.DetailsViewModel
-import com.android.systemui.qs.panels.ui.viewmodel.IconTilesViewModel
-import com.android.systemui.qs.panels.ui.viewmodel.TextFeedbackContentViewModel
-import com.android.systemui.qs.panels.ui.viewmodel.TileViewModel
-import com.android.systemui.qs.pipeline.shared.TileSpec
-import com.android.systemui.qs.shared.ui.QuickSettings.Elements.toElementKey
-import com.android.systemui.qs.ui.composable.QuickSettingsShade
-import com.android.systemui.res.R
-import org.avium.systemui.shade.R as ShadeR
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.avium.systemui.plugin.shade.ShadeBrightnessState
+import org.avium.systemui.plugin.shade.ShadeGridState
+import org.avium.systemui.plugin.shade.ShadeTileSnapshot
+import org.avium.systemui.plugin.shade.ShadeVolumeState
+import org.avium.systemui.shade.R as ShadeR
+import org.avium.systemui.shade.ui.AviumDrawableIcon
+import org.avium.systemui.shade.ui.AviumTileDefaults
+import org.avium.systemui.shade.ui.AviumTooltip
+import org.avium.systemui.shade.ui.LocalAviumHostContext
+import org.avium.systemui.shade.ui.LocalAviumShadeHost
+import org.avium.systemui.shade.ui.LocalAviumSurfaceColors
 
 internal val LocalIsCurrentQsPage = compositionLocalOf<() -> Boolean> { { true } }
 
+private const val QS_TILE_BASE_ROW_INDEX = 1
+
 @Composable
-internal fun ContentScope.AviumModular2DQsGrid(
-    tiles: List<TileViewModel>,
-    columns: Int,
-    largeTilesSpan: Int,
-    largeTiles: Set<TileSpec>,
-    squishiness: () -> Float,
-    maxRowsPerPage: Int,
-    isQsClosedIdle: () -> Boolean,
-    waterfallProgress: (() -> Float)?,
-    listening: () -> Boolean,
-    enableRevealEffect: Boolean,
-    detailsViewModel: DetailsViewModel,
-    iconTilesViewModel: IconTilesViewModel,
-    tileHapticsViewModelFactory: TileHapticsViewModel.Factory,
-    textFeedbackViewModel: TextFeedbackContentViewModel,
-    modularRenderers: QsModularWidgetRenderers,
+internal fun AviumModular2DQsGrid(
+    state: ShadeGridState,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
+    val host = LocalAviumShadeHost.current
+    val hostContext = LocalAviumHostContext.current
     val scope = rememberCoroutineScope()
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
+
     val isPhoneLandscape = isAviumCompactPhoneLandscape(config.screenWidthDp, config.screenHeightDp)
-    val effectiveColumns = if (isPhoneLandscape) 8 else columns
-    val columnSpacing =
-        if (isPhoneLandscape) 10.dp else dimensionResource(R.dimen.qs_tile_margin_horizontal)
-    val rowSpacing =
-        if (isPhoneLandscape) 10.dp else dimensionResource(R.dimen.qs_tile_margin_vertical)
-    val baseTileHeight = dimensionResource(R.dimen.common_tile_default_tile_height)
+    val effectiveColumns = if (isPhoneLandscape) 8 else state.columns.coerceAtLeast(1)
+    val maxRowsPerPage = state.maxRowsPerPage.coerceAtLeast(2)
+    val columnSpacing = if (isPhoneLandscape) 10.dp else AviumTileDefaults.TileMarginHorizontal
+    val rowSpacing = if (isPhoneLandscape) 10.dp else AviumTileDefaults.TileMarginVertical
+    val baseTileHeight = AviumTileDefaults.TileHeight
     val tileHeight =
         if (isPhoneLandscape) {
             val topReserve =
@@ -137,7 +148,6 @@ internal fun ContentScope.AviumModular2DQsGrid(
                 )
             val bottomReserve =
                 maxOf(with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }, 12.dp)
-            // Single-row header (38dp) + gap (8dp) + pager dots & bottom breathing (22dp)
             val availableGridH =
                 config.screenHeightDp.dp - topReserve - 38.dp - 8.dp - 22.dp - bottomReserve
             val safeRows = maxRowsPerPage.coerceAtLeast(1)
@@ -146,15 +156,53 @@ internal fun ContentScope.AviumModular2DQsGrid(
         } else {
             baseTileHeight
         }
-    val modularState = rememberAviumQsModularState(context)
+
+    // Keep stable function identities for 120Hz frame-loop providers across ShadeGridState pushes
+    // so rememberAviumWaterfallRowState LaunchedEffects never restart mid-gesture.
+    val latestBrightness by rememberUpdatedState(state.brightness)
+    val latestVolume by rememberUpdatedState(state.volume)
+    val latestSquishiness by rememberUpdatedState(state.squishinessProvider)
+    val latestIsQsClosedIdle by rememberUpdatedState(state.isQsClosedIdleProvider)
+    val latestWaterfall by rememberUpdatedState(state.waterfallProgressProvider)
+    val hasWaterfall = state.waterfallProgressProvider != null
+
+    val stableSquishiness = remember { { latestSquishiness?.get() ?: 1f } }
+    val stableIsQsClosedIdle = remember { { latestIsQsClosedIdle?.get() ?: false } }
+    val stableWaterfall: (() -> Float)? =
+        remember(hasWaterfall) {
+            if (hasWaterfall) {
+                { latestWaterfall?.get() ?: 1f }
+            } else {
+                null
+            }
+        }
+
+    val openMusicApp =
+        remember(host, hostContext) {
+            {
+                try {
+                    val musicIntent =
+                        Intent.makeMainSelectorActivity(
+                                Intent.ACTION_MAIN,
+                                Intent.CATEGORY_APP_MUSIC,
+                            )
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    hostContext.startActivity(musicIntent)
+                    host.collapseQuickSettings()
+                } catch (_: Throwable) {
+                    // No default music app installed.
+                }
+            }
+        }
+
+    val modularState = rememberAviumQsModularState(hostContext)
     val modularPages =
-        remember(modularState, tiles, largeTiles, largeTilesSpan, effectiveColumns, maxRowsPerPage) {
+        remember(modularState, state.tiles, state.largeTilesSpan, effectiveColumns, maxRowsPerPage) {
             val slots =
                 reconcileModularQsSlots(
                     state = modularState,
-                    tiles = tiles,
-                    largeTiles = largeTiles,
-                    largeTilesSpan = largeTilesSpan,
+                    tiles = state.tiles,
+                    largeTilesSpan = state.largeTilesSpan,
                     columns = effectiveColumns,
                 )
             packModularQsPages(slots, effectiveColumns, maxRowsPerPage)
@@ -163,7 +211,7 @@ internal fun ContentScope.AviumModular2DQsGrid(
     if (modularPages.size > 1) {
         val pageCount = modularPages.size
         val isRtl = layoutDirection == LayoutDirection.Rtl
-        val baseEdgePadding = QuickSettingsShade.Dimensions.HorizontalPadding
+        val baseEdgePadding = AviumTileDefaults.HorizontalPadding
         val edgeStartPadding =
             if (isPhoneLandscape) {
                 val cutoutStart =
@@ -209,9 +257,6 @@ internal fun ContentScope.AviumModular2DQsGrid(
         val minPageHeightPx = with(density) { pageGridHeight.roundToPx() }
         val flingVelocityThresholdPx = with(density) { 400.dp.toPx() }
 
-        // Scroll state lives purely in a Float state read ONLY inside graphicsLayer & Canvas draw,
-        // so horizontal swiping performs ZERO recomposition, ZERO measure/layout, and ZERO
-        // onPlaced/onGloballyPositioned callbacks across all pages.
         val scrollOffsetPx = remember { mutableFloatStateOf(0f) }
         val settledPageState = remember { mutableIntStateOf(0) }
         val rawOffsetRef = remember { floatArrayOf(0f) }
@@ -346,7 +391,6 @@ internal fun ContentScope.AviumModular2DQsGrid(
                 }
             }
 
-        // Clamp settled page & scroll offset if pageCount shrinks (e.g. after editing tiles).
         LaunchedEffect(pageCount) {
             val clamped = settledPageState.intValue.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
             if (clamped != settledPageState.intValue) {
@@ -363,7 +407,6 @@ internal fun ContentScope.AviumModular2DQsGrid(
             }
         }
 
-        // Safety net: if a drag gesture is cancelled without performFling, settle cleanly.
         LaunchedEffect(scrollableState) {
             snapshotFlow { scrollableState.isScrollInProgress }
                 .collect { scrolling ->
@@ -386,9 +429,8 @@ internal fun ContentScope.AviumModular2DQsGrid(
                 }
         }
 
-        // Reset to page 0 when Control Center finishes closing, cancelling any in-flight fling.
-        LaunchedEffect(isQsClosedIdle, scrollableState) {
-            snapshotFlow { isQsClosedIdle() }
+        LaunchedEffect(stableIsQsClosedIdle, scrollableState) {
+            snapshotFlow { stableIsQsClosedIdle() }
                 .collect { closedIdle ->
                     if (
                         closedIdle &&
@@ -406,10 +448,7 @@ internal fun ContentScope.AviumModular2DQsGrid(
                 }
         }
 
-        val userScrollEnabled =
-            isAlwaysComposedContentVisible() &&
-                (contentKey !is OverlayKey ||
-                    layoutState.currentOverlays.any { it == contentKey })
+        val userScrollEnabled = state.listening
         val reverseDirection =
             ScrollableDefaults.reverseDirection(
                 layoutDirection = layoutDirection,
@@ -459,16 +498,11 @@ internal fun ContentScope.AviumModular2DQsGrid(
                                         rowHeight = tileHeight,
                                         columnSpacing = columnSpacing,
                                         rowSpacing = rowSpacing,
-                                        squishiness = squishiness,
-                                        waterfallProgress = waterfallProgress,
-                                        listening = listening,
-                                        enableRevealEffect = enableRevealEffect,
-                                        scope = scope,
-                                        detailsViewModel = detailsViewModel,
-                                        iconTilesViewModel = iconTilesViewModel,
-                                        tileHapticsViewModelFactory = tileHapticsViewModelFactory,
-                                        textFeedbackViewModel = textFeedbackViewModel,
-                                        modularRenderers = modularRenderers,
+                                        squishiness = stableSquishiness,
+                                        waterfallProgress = stableWaterfall,
+                                        brightnessProvider = { latestBrightness },
+                                        volumeProvider = { latestVolume },
+                                        onOpenMusicApp = openMusicApp,
                                         pageModifier = Modifier.fillMaxWidth(),
                                     )
                                 }
@@ -477,12 +511,8 @@ internal fun ContentScope.AviumModular2DQsGrid(
                     }
                 },
                 modifier =
-                    Modifier.sysuiResTag("qs_pager")
-                        .fillMaxWidth()
-                        .lambdaPadding(
-                            start = { -edgeStartPadding.roundToPx() },
-                            end = { -edgeEndPadding.roundToPx() },
-                        )
+                    Modifier.fillMaxWidth()
+                        .negativeHorizontalPadding(edgeStartPadding, edgeEndPadding)
                         .scrollable(
                             state = scrollableState,
                             orientation = Orientation.Horizontal,
@@ -519,21 +549,18 @@ internal fun ContentScope.AviumModular2DQsGrid(
                     )
                 layout(viewportW, height) {
                     placeables.forEach { placeable ->
-                        // Place every page aligned to leftEdgePx; visual + hit-test motion is
-                        // driven purely by graphicsLayer.translationX so swipes do zero layout.
                         placeable.place(leftEdgePx, 0)
                     }
                 }
             }
 
-            val tileBaseRow = LocalQsTileBaseRowIndex.current
             Box(
                 modifier =
                     Modifier.fillMaxWidth()
                         .padding(top = if (isPhoneLandscape) 8.dp else 12.dp)
                         .aviumQsWaterfallRow(
-                            rowIndex = (tileBaseRow + maxRowsPerPage).coerceAtMost(8),
-                            progressProvider = waterfallProgress,
+                            rowIndex = (QS_TILE_BASE_ROW_INDEX + maxRowsPerPage).coerceAtMost(8),
+                            progressProvider = stableWaterfall,
                             minScale = 0.90f,
                         ),
                 contentAlignment = Alignment.Center,
@@ -562,27 +589,38 @@ internal fun ContentScope.AviumModular2DQsGrid(
             rowHeight = tileHeight,
             columnSpacing = columnSpacing,
             rowSpacing = rowSpacing,
-            squishiness = squishiness,
-            waterfallProgress = waterfallProgress,
-            listening = listening,
-            enableRevealEffect = enableRevealEffect,
-            scope = scope,
-            detailsViewModel = detailsViewModel,
-            iconTilesViewModel = iconTilesViewModel,
-            tileHapticsViewModelFactory = tileHapticsViewModelFactory,
-            textFeedbackViewModel = textFeedbackViewModel,
-            modularRenderers = modularRenderers,
+            squishiness = stableSquishiness,
+            waterfallProgress = stableWaterfall,
+            brightnessProvider = { latestBrightness },
+            volumeProvider = { latestVolume },
+            onOpenMusicApp = openMusicApp,
             pageModifier = modifier,
         )
     }
 }
 
-/**
- * Draw-phase-only pager indicator dots: reads [scrollFractionProvider] solely inside [Canvas]
- * draw so dragging smoothly morphs the active pill at 0 recomposition / 0 layout cost.
- */
+private fun Modifier.negativeHorizontalPadding(start: Dp, end: Dp): Modifier =
+    this.layout { measurable, constraints ->
+        val startPx = start.roundToPx()
+        val endPx = end.roundToPx()
+        val expandedMaxW =
+            if (constraints.hasBoundedWidth) constraints.maxWidth + startPx + endPx
+            else constraints.maxWidth
+        val expandedMinW =
+            if (constraints.minWidth > 0) (constraints.minWidth + startPx + endPx).coerceAtMost(expandedMaxW)
+            else 0
+        val placeable =
+            measurable.measure(
+                constraints.copy(minWidth = expandedMinW, maxWidth = expandedMaxW)
+            )
+        val reportedW = (placeable.width - startPx - endPx).coerceAtLeast(0)
+        layout(reportedW, placeable.height) {
+            placeable.placeRelative(-startPx, 0)
+        }
+    }
+
 @Composable
-private fun AviumFastPagerDots(
+internal fun AviumFastPagerDots(
     pageCount: Int,
     scrollFractionProvider: () -> Float,
     settledPageProvider: () -> Int,
@@ -594,13 +632,18 @@ private fun AviumFastPagerDots(
     spaceSize: Dp = 6.dp,
 ) {
     if (pageCount < 2) return
+    val host = LocalAviumShadeHost.current
+    val config = LocalConfiguration.current
     val activeDotWidth = dotSize * 2
     val totalWidth =
         activeDotWidth + (dotSize * (pageCount - 1)) + (spaceSize * (pageCount - 1))
-    val resources = LocalResources.current
+    val pageDescFormat =
+        remember(host, config) {
+            host.getHostString("accessibility_quick_settings_page", "Page %1\$d of %2\$d")
+        }
     val cycleActionLabel = stringResource(ShadeR.string.avium_qs_pager_cycle_action)
 
-    Tooltip(text = cycleActionLabel) { tooltipMod ->
+    AviumTooltip(text = cycleActionLabel) { tooltipMod ->
         Canvas(
             modifier =
                 modifier
@@ -611,11 +654,8 @@ private fun AviumFastPagerDots(
                     .semantics {
                         val cur = settledPageProvider()
                         stateDescription =
-                            resources.getString(
-                                R.string.accessibility_quick_settings_page,
-                                cur + 1,
-                                pageCount,
-                            )
+                            runCatching { String.format(pageDescFormat, cur + 1, pageCount) }
+                                .getOrDefault("${cur + 1}/$pageCount")
                         pageLeft {
                             if (cur > 0) {
                                 onSelectPage(cur - 1)
@@ -642,31 +682,31 @@ private fun AviumFastPagerDots(
                         },
                     )
         ) {
-        val dotPx = dotSize.toPx()
-        val spacePx = spaceSize.toPx()
-        val corner = CornerRadius(dotPx / 2f, dotPx / 2f)
-        val frac = scrollFractionProvider().coerceIn(0f, (pageCount - 1).toFloat())
-        val isRtl = layoutDirection == LayoutDirection.Rtl
-        var cursorX = 0f
-        for (i in 0 until pageCount) {
-            val logicalIndex = if (isRtl) (pageCount - 1 - i) else i
-            val activeWeight = (1f - abs(frac - logicalIndex)).coerceIn(0f, 1f)
-            val widthPx = dotPx * (1f + activeWeight)
-            val color = lerp(nonActiveColor, activeColor, activeWeight)
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(cursorX, 0f),
-                size = Size(widthPx, dotPx),
-                cornerRadius = corner,
-            )
-            cursorX += widthPx + spacePx
-        }
+            val dotPx = dotSize.toPx()
+            val spacePx = spaceSize.toPx()
+            val corner = CornerRadius(dotPx / 2f, dotPx / 2f)
+            val frac = scrollFractionProvider().coerceIn(0f, (pageCount - 1).toFloat())
+            val isRtl = layoutDirection == LayoutDirection.Rtl
+            var cursorX = 0f
+            for (i in 0 until pageCount) {
+                val logicalIndex = if (isRtl) (pageCount - 1 - i) else i
+                val activeWeight = (1f - abs(frac - logicalIndex)).coerceIn(0f, 1f)
+                val widthPx = dotPx * (1f + activeWeight)
+                val color = lerp(nonActiveColor, activeColor, activeWeight)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(cursorX, 0f),
+                    size = Size(widthPx, dotPx),
+                    cornerRadius = corner,
+                )
+                cursorX += widthPx + spacePx
+            }
         }
     }
 }
 
 @Composable
-private fun ContentScope.RenderAviumModular2DPage(
+private fun RenderAviumModular2DPage(
     placedItems: List<PlacedQsSlot>,
     columns: Int,
     rowHeight: Dp,
@@ -674,53 +714,13 @@ private fun ContentScope.RenderAviumModular2DPage(
     rowSpacing: Dp,
     squishiness: () -> Float,
     waterfallProgress: (() -> Float)?,
-    listening: () -> Boolean,
-    enableRevealEffect: Boolean,
-    scope: CoroutineScope,
-    detailsViewModel: DetailsViewModel,
-    iconTilesViewModel: IconTilesViewModel,
-    tileHapticsViewModelFactory: TileHapticsViewModel.Factory,
-    textFeedbackViewModel: TextFeedbackContentViewModel,
-    modularRenderers: QsModularWidgetRenderers,
+    brightnessProvider: () -> ShadeBrightnessState?,
+    volumeProvider: () -> ShadeVolumeState?,
+    onOpenMusicApp: () -> Unit,
     pageModifier: Modifier,
 ) {
-    val tileBaseRow = LocalQsTileBaseRowIndex.current
     val isCurrentPage = LocalIsCurrentQsPage.current
-    val bounceables = remember(placedItems.size) { List(placedItems.size) { BounceableTileViewModel() } }
 
-    // Precompute index lookup & true 2D horizontal neighbors on the same row.
-    val indexByPlaced =
-        remember(placedItems) {
-            java.util.IdentityHashMap<PlacedQsSlot, Int>(placedItems.size).apply {
-                for (i in placedItems.indices) {
-                    put(placedItems[i], i)
-                }
-            }
-        }
-    val rowNeighborPairs =
-        remember(placedItems) {
-            Array(placedItems.size) { i ->
-                val cur = placedItems[i]
-                if (cur.slot !is QsModularGridSlot.RegularTile) {
-                    intArrayOf(-1, -1)
-                } else {
-                    var prevIdx = -1
-                    var nextIdx = -1
-                    for (j in placedItems.indices) {
-                        if (j == i) continue
-                        val other = placedItems[j]
-                        if (other.slot !is QsModularGridSlot.RegularTile) continue
-                        if (other.row != cur.row || other.rowSpan != cur.rowSpan) continue
-                        if (other.col + other.colSpan == cur.col) prevIdx = j
-                        if (other.col == cur.col + cur.colSpan) nextIdx = j
-                    }
-                    intArrayOf(prevIdx, nextIdx)
-                }
-            }
-        }
-
-    // Map grid row coordinates to dense consecutive visual row ranks so 2-row modules (Media/Sliders)
-    // never leave a skipped 2x stagger gap before the tile row directly beneath them.
     val denseVisualRowByGridRow =
         remember(placedItems) {
             val sortedRows = placedItems.map { it.row }.distinct().sorted()
@@ -731,15 +731,13 @@ private fun ContentScope.RenderAviumModular2DPage(
             }
         }
 
-    // Share one physics coroutine per distinct (rowIdx, isLargeModule) on the visible page;
-    // offscreen pages sleep at 0% CPU.
     val distinctRowKeys =
-        remember(placedItems, tileBaseRow, denseVisualRowByGridRow) {
+        remember(placedItems, denseVisualRowByGridRow) {
             val keys = LinkedHashSet<Int>()
             for (i in placedItems.indices) {
                 val p = placedItems[i]
                 val visualRow = denseVisualRowByGridRow[p.row] ?: p.row
-                val r = (tileBaseRow + visualRow).coerceAtMost(8)
+                val r = (QS_TILE_BASE_ROW_INDEX + visualRow).coerceAtMost(8)
                 val largeBit = if (p.colSpan >= 2 || p.rowSpan >= 2) 1 else 0
                 keys.add((r shl 1) or largeBit)
             }
@@ -775,9 +773,8 @@ private fun ContentScope.RenderAviumModular2DPage(
         placedItems = placedItems,
         modifier = pageModifier,
     ) { placed ->
-        val idx = indexByPlaced[placed] ?: 0
         val visualRow = denseVisualRowByGridRow[placed.row] ?: placed.row
-        val rowIdx = (tileBaseRow + visualRow).coerceAtMost(8)
+        val rowIdx = (QS_TILE_BASE_ROW_INDEX + visualRow).coerceAtMost(8)
         val largeBit = if (placed.colSpan >= 2 || placed.rowSpan >= 2) 1 else 0
         val rowState = sharedRowStates[(rowIdx shl 1) or largeBit]
         val waterfallModifier =
@@ -789,37 +786,282 @@ private fun ContentScope.RenderAviumModular2DPage(
 
         when (val slot = placed.slot) {
             is QsModularGridSlot.Widget -> {
-                modularRenderers.renderWidget(
-                    slot.id,
-                    placed.colSpan,
-                    placed.rowSpan,
-                    waterfallModifier,
-                )
+                when (slot.id) {
+                    AviumQsWidgetIds.MEDIA ->
+                        AviumQsMediaTile(
+                            colSpan = placed.colSpan,
+                            rowSpan = placed.rowSpan,
+                            onDismissed = {},
+                            onOpenMusicApp = onOpenMusicApp,
+                            modifier = waterfallModifier,
+                        )
+                    AviumQsWidgetIds.BRIGHTNESS ->
+                        AviumQsBrightnessTile(
+                            colSpan = placed.colSpan,
+                            rowSpan = placed.rowSpan,
+                            stateProvider = brightnessProvider,
+                            modifier = waterfallModifier,
+                        )
+                    AviumQsWidgetIds.VOLUME ->
+                        AviumQsVolumeTile(
+                            colSpan = placed.colSpan,
+                            rowSpan = placed.rowSpan,
+                            stateProvider = volumeProvider,
+                            modifier = waterfallModifier,
+                        )
+                }
             }
             is QsModularGridSlot.RegularTile -> {
-                val neighbors = rowNeighborPairs[idx]
-                val prevTile = neighbors[0].takeIf { it >= 0 }?.let { bounceables[it] }
-                val nextTile = neighbors[1].takeIf { it >= 0 }?.let { bounceables[it] }
-                val onLastColumn = placed.col + placed.colSpan >= columns
-                Element(slot.tile.spec.toElementKey(enableRevealEffect), waterfallModifier) {
-                    Tile(
-                        tile = slot.tile,
-                        iconOnly = iconTilesViewModel.isIconTile(slot.tile.spec),
-                        squishiness = squishiness,
-                        tileHapticsViewModelFactory = tileHapticsViewModelFactory,
-                        coroutineScope = scope,
-                        bounceableInfo =
-                            com.android.systemui.qs.panels.ui.compose.BounceableInfo(
-                                bounceable = bounceables[idx],
-                                previousTile = prevTile,
-                                nextTile = nextTile,
-                                bounceEnd = !onLastColumn,
+                AviumQsRegularTile(
+                    tile = slot.tile,
+                    iconOnly = placed.colSpan <= 1,
+                    squishiness = squishiness,
+                    modifier = waterfallModifier,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Self-contained Material 3 Expressive Quick Settings tile rendered from [ShadeTileSnapshot],
+ * preserving AOSP Dual Shade colors (`surfaceEffect1`/`surfaceEffect2`/`primary`), morphing
+ * active/inactive corner radii (`24dp` <-> `50dp`), dual-target toggle pill (`56dp`), marquee
+ * labels, and host-bridged click/secondaryClick/longClick + haptics.
+ */
+@Composable
+private fun AviumQsRegularTile(
+    tile: ShadeTileSnapshot,
+    iconOnly: Boolean,
+    squishiness: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val host = LocalAviumShadeHost.current
+    val surfaceColors = LocalAviumSurfaceColors.current
+    val anchorView = LocalView.current
+
+    val isActive = tile.state == ShadeTileSnapshot.STATE_ACTIVE
+    val isUnavailable = tile.state == ShadeTileSnapshot.STATE_UNAVAILABLE
+    val isDualTarget = tile.isDualTarget
+
+    val targetBg: Color
+    val targetIconBg: Color
+    val targetIconTint: Color
+    val targetLabelColor: Color
+    val targetSecondaryLabelColor: Color
+
+    when {
+        isUnavailable -> {
+            targetBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.18f)
+            targetIconBg = Color.Transparent
+            val disabledText = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            targetIconTint = disabledText
+            targetLabelColor = disabledText
+            targetSecondaryLabelColor = disabledText
+        }
+        isActive && isDualTarget && !iconOnly -> {
+            targetBg = surfaceColors.surfaceEffect1
+            targetIconBg = MaterialTheme.colorScheme.primary
+            targetIconTint = MaterialTheme.colorScheme.onPrimary
+            targetLabelColor = MaterialTheme.colorScheme.onSurface
+            targetSecondaryLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        isActive -> {
+            targetBg = MaterialTheme.colorScheme.primary
+            targetIconBg = MaterialTheme.colorScheme.primary
+            targetIconTint = MaterialTheme.colorScheme.onPrimary
+            targetLabelColor = MaterialTheme.colorScheme.onPrimary
+            targetSecondaryLabelColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+        }
+        isDualTarget && !iconOnly -> {
+            targetBg = surfaceColors.surfaceEffect1
+            targetIconBg = surfaceColors.surfaceEffect2
+            targetIconTint = MaterialTheme.colorScheme.onSurface
+            targetLabelColor = MaterialTheme.colorScheme.onSurface
+            targetSecondaryLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        else -> {
+            targetBg = surfaceColors.surfaceEffect1
+            targetIconBg = Color.Transparent
+            targetIconTint = MaterialTheme.colorScheme.onSurface
+            targetLabelColor = MaterialTheme.colorScheme.onSurface
+            targetSecondaryLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    }
+
+    val colorSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>()
+    val shapeSpec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val bgColor by animateColorAsState(targetBg, colorSpec, label = "qsTileBg")
+    val iconBgColor by animateColorAsState(targetIconBg, colorSpec, label = "qsTileIconBg")
+    val iconTint by animateColorAsState(targetIconTint, colorSpec, label = "qsTileIconTint")
+    val labelColor by animateColorAsState(targetLabelColor, colorSpec, label = "qsTileLabel")
+    val secondaryLabelColor by
+        animateColorAsState(targetSecondaryLabelColor, colorSpec, label = "qsTileSecLabel")
+
+    val tileCornerRadius by
+        animateDpAsState(
+            targetValue =
+                if (isActive) AviumTileDefaults.ActiveTileCornerRadius
+                else AviumTileDefaults.InactiveTileCornerRadius,
+            animationSpec = shapeSpec,
+            label = "qsTileCorner",
+        )
+    val iconCornerRadius by
+        animateDpAsState(
+            targetValue =
+                if (isActive) AviumTileDefaults.ActiveIconCornerRadius
+                else AviumTileDefaults.InactiveIconCornerRadius,
+            animationSpec = shapeSpec,
+            label = "qsTileIconCorner",
+        )
+
+    val tileShape = RoundedCornerShape(tileCornerRadius)
+    val interactionSource = remember { MutableInteractionSource() }
+    val labelText = tile.label.toString()
+    val secondaryText = tile.secondaryLabel?.toString()?.takeIf { it.isNotBlank() }
+    val contentDesc = tile.contentDescription?.toString()?.takeIf { it.isNotBlank() } ?: labelText
+    val enabled = !isUnavailable
+
+    val primaryClickHandler: () -> Unit = {
+        if (enabled) {
+            host.performTileClickHaptic(anchorView)
+            val secondaryClick = tile.onSecondaryClick
+            if (iconOnly && isDualTarget && secondaryClick != null) {
+                secondaryClick.accept(anchorView)
+            } else {
+                tile.onClick?.accept(anchorView)
+            }
+        }
+    }
+    val longClickHandler: (() -> Unit)? =
+        tile.onLongClick?.let { cb ->
+            {
+                if (enabled) {
+                    host.performTileClickHaptic(anchorView)
+                    cb.accept(anchorView)
+                }
+            }
+        }
+
+    Box(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val sq = squishiness().coerceIn(0f, 1f)
+                    if (sq < 0.999f) {
+                        scaleY = sq
+                        alpha = sq
+                    }
+                }
+                .clip(tileShape)
+                .background(bgColor, tileShape)
+                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true),
+                    enabled = enabled || longClickHandler != null,
+                    role = if (isDualTarget) Role.Button else Role.Switch,
+                    onClick = primaryClickHandler,
+                    onLongClick = longClickHandler,
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = contentDesc
+                    if (!isDualTarget) {
+                        toggleableState = if (isActive) ToggleableState.On else ToggleableState.Off
+                    } else {
+                        role = Role.Button
+                    }
+                },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (iconOnly) {
+            AviumDrawableIcon(
+                drawable = tile.icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(AviumTileDefaults.SmallIconSize),
+            )
+        } else {
+            val toggleInteractionSource = remember { MutableInteractionSource() }
+            val startPad = AviumTileDefaults.StartPadding
+            val endPad =
+                if (isDualTarget) AviumTileDefaults.DualTargetEndPadding
+                else AviumTileDefaults.TileEndPadding
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AviumTileDefaults.TileArrangementPadding),
+                modifier = Modifier.fillMaxSize().padding(start = startPad, end = endPad),
+            ) {
+                if (isDualTarget) {
+                    val iconShape = RoundedCornerShape(iconCornerRadius)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier =
+                            Modifier.size(AviumTileDefaults.ToggleTargetSize)
+                                .clip(iconShape)
+                                .background(iconBgColor, iconShape)
+                                .clickable(
+                                    interactionSource = toggleInteractionSource,
+                                    indication = ripple(bounded = true),
+                                    enabled = enabled && tile.onSecondaryClick != null,
+                                    role = Role.Switch,
+                                ) {
+                                    host.performTileClickHaptic(anchorView)
+                                    (tile.onSecondaryClick ?: tile.onClick)?.accept(anchorView)
+                                },
+                    ) {
+                        AviumDrawableIcon(
+                            drawable = tile.icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(AviumTileDefaults.LargeTileIconSize),
+                        )
+                    }
+                } else {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(start = 6.dp).size(AviumTileDefaults.LargeTileIconSize),
+                    ) {
+                        AviumDrawableIcon(
+                            drawable = tile.icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(AviumTileDefaults.LargeTileIconSize),
+                        )
+                    }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.weight(1f).padding(start = if (isDualTarget) 2.dp else 4.dp),
+                ) {
+                    Text(
+                        text = labelText,
+                        color = labelColor,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier.basicMarquee(
+                                iterations = 1,
+                                initialDelayMillis = 2000,
                             ),
-                        detailsViewModel = detailsViewModel,
-                        isVisible = listening,
-                        requestToggleTextFeedback = textFeedbackViewModel::requestShowFeedback,
-                        enableRevealEffect = enableRevealEffect,
                     )
+                    if (secondaryText != null) {
+                        Text(
+                            text = secondaryText,
+                            color = secondaryLabelColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                Modifier.basicMarquee(
+                                    iterations = 1,
+                                    initialDelayMillis = 2000,
+                                ),
+                        )
+                    }
                 }
             }
         }

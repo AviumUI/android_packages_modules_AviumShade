@@ -20,18 +20,18 @@ import android.graphics.RenderEffect
 import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
-import com.android.systemui.qs.panels.ui.compose.AviumEdgeFadeRenderPlan
-import com.android.systemui.qs.panels.ui.compose.AviumNotificationWaterfallController
-import com.android.systemui.qs.panels.ui.compose.AviumNotificationWaterfallTransform
-import com.android.systemui.statusbar.NotificationShelf
-import com.android.systemui.statusbar.notification.row.ExpandableNotificationRow
-import com.android.systemui.statusbar.notification.row.ExpandableView
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import org.avium.systemui.plugin.shade.AviumShadeHostBridge
+import org.avium.systemui.plugin.shade.ShadeBooleanSupplier
+import org.avium.systemui.plugin.shade.ShadeEdgeFadeRenderPlan
+import org.avium.systemui.plugin.shade.ShadeFloatSupplier
+import org.avium.systemui.plugin.shade.ShadeNotificationWaterfall
+import org.avium.systemui.plugin.shade.ShadeNotificationWaterfallTransform
 import org.avium.systemui.shade.motion.AviumFrameTiming
 import org.avium.systemui.shade.qs.AviumWaterfallPhysics
 
@@ -58,7 +58,9 @@ import org.avium.systemui.shade.qs.AviumWaterfallPhysics
  *    damped 120Hz spring physics with zero per-frame allocations, and Plan B compact deck
  *    expansion resets stale spring/alpha state cleanly to avoid double-alpha or clipped frames.
  */
-internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWaterfallController {
+internal class AviumNotificationWaterfallControllerImpl(
+    private val host: AviumShadeHostBridge,
+) : ShadeNotificationWaterfall {
     private enum class Phase {
         CLOSED,
         OPENING,
@@ -82,12 +84,12 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
     )
 
     private var boundStackRef: WeakReference<ViewGroup>? = null
-    private var progressProvider: (() -> Float)? = null
-    private var bypassProvider: (() -> Boolean)? = null
-    private var hunPreRevealFadeProvider: (() -> Float)? = null
-    private var idleOpenProvider: (() -> Boolean)? = null
+    private var progressProvider: ShadeFloatSupplier? = null
+    private var bypassProvider: ShadeBooleanSupplier? = null
+    private var hunPreRevealFadeProvider: ShadeFloatSupplier? = null
+    private var idleOpenProvider: ShadeBooleanSupplier? = null
     private var exitSettledCallback: Runnable? = null
-    private var lockscreenPreviewTargetProvider: (() -> Float)? = null
+    private var lockscreenPreviewTargetProvider: ShadeFloatSupplier? = null
     private var lockscreenLayoutRestoreCallback: Runnable? = null
     private var baseRowIndex: Int = 1
 
@@ -176,11 +178,35 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             }
         }
 
+    fun destroy() {
+        val stack = boundStackRef?.get()
+        if (stack != null) {
+            unbindStackView(stack)
+        } else {
+            stopFramePump()
+            boundStackRef = null
+            progressProvider = null
+            bypassProvider = null
+            hunPreRevealFadeProvider = null
+            idleOpenProvider = null
+            exitSettledCallback = null
+            lockscreenPreviewTargetProvider = null
+            lockscreenLayoutRestoreCallback = null
+            clearRowStates()
+            rowStatePool.clear()
+            visualRowRanks.clear()
+            recentlyPinnedViews.clear()
+            activeChildrenScratch.clear()
+            sortableScratch.clear()
+            clearEdgeFadeCaches()
+        }
+    }
+
     override fun bindStackView(
         stackView: ViewGroup,
-        progressProvider: () -> Float,
-        bypassProvider: () -> Boolean,
-        hunPreRevealFadeProvider: () -> Float,
+        progressProvider: ShadeFloatSupplier,
+        bypassProvider: ShadeBooleanSupplier,
+        hunPreRevealFadeProvider: ShadeFloatSupplier,
         baseRowIndex: Int,
     ) {
         val prev = boundStackRef?.get()
@@ -207,9 +233,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         this.bypassProvider = bypassProvider
         this.hunPreRevealFadeProvider = hunPreRevealFadeProvider
         this.baseRowIndex = baseRowIndex.coerceIn(0, AviumWaterfallPhysics.MAX_ROW_INDEX)
-        val bypassed = bypassProvider()
-        val raw = progressProvider()
-        val isIdleOpen = idleOpenProvider?.invoke() == true
+        val bypassed = bypassProvider.get()
+        val raw = progressProvider.get()
+        val isIdleOpen = idleOpenProvider?.get() == true
         wasBypassed = bypassed
         if (!bypassed && isIdleOpen && raw >= 0.5f && phase == Phase.CLOSED) {
             phase = Phase.OPEN_SETTLED
@@ -223,7 +249,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         stackView.invalidate()
     }
 
-    override fun setIdleOpenProvider(stackView: ViewGroup, provider: () -> Boolean) {
+    override fun setIdleOpenProvider(stackView: ViewGroup, provider: ShadeBooleanSupplier) {
         idleOpenProvider = provider
     }
 
@@ -233,7 +259,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
 
     override fun setLockscreenPreviewTargetProvider(
         stackView: ViewGroup,
-        provider: (() -> Float)?,
+        provider: ShadeFloatSupplier?,
     ) {
         lockscreenPreviewTargetProvider = provider
     }
@@ -246,10 +272,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         if (boundStackRef?.get() !== stackView) return
         if (isLockscreenCompactExpanded == expanded) return
         isLockscreenCompactExpanded = expanded
-        // When toggling Plan B compact deck <-> live ConstrainedNotificationStack on Lockscreen,
-        // flush any residual lockscreen preview spring / transitionAlpha so the first frame of the
-        // live stack is crisp at rest (zero double-alpha or clipped first-frame artifacts), while
-        // never disrupting an active Notifications Shade waterfall if the user is already dragging.
         if (
             currentFrameBypassed ||
                 phase == Phase.CLOSED ||
@@ -283,11 +305,11 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             when {
                 phase == Phase.LOCKSCREEN_RECEDING || phase == Phase.LOCKSCREEN_BLOOMING -> true
                 phase == Phase.CLOSING -> {
-                    val lsTarget = lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN
+                    val lsTarget = lockscreenPreviewTargetProvider?.get() ?: Float.NaN
                     !lsTarget.isNaN() || anyRowAnimating || hasAnyRowAlphaAbove(0.01f)
                 }
                 else -> {
-                    val lsTarget = lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN
+                    val lsTarget = lockscreenPreviewTargetProvider?.get() ?: Float.NaN
                     !lsTarget.isNaN() && phase == Phase.CLOSED && wasBypassed && lsTarget > 0.001f
                 }
             }
@@ -299,9 +321,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
 
     override fun shouldKeepStackExpanded(stackView: ViewGroup): Boolean {
         if (boundStackRef?.get() !== stackView) return false
-        val bypassed = bypassProvider?.invoke() ?: return false
+        val bypassed = bypassProvider?.get() ?: return false
         if (bypassed) return false
-        val raw = progressProvider?.invoke() ?: return false
+        val raw = progressProvider?.get() ?: return false
         if (phase == Phase.CLOSING) {
             val keep = anyRowAnimating || hasAnyRowAlphaAbove(0.01f)
             if (keep) {
@@ -312,8 +334,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         }
         if (raw < -0.5f) return false
         if ((phase == Phase.OPEN_SETTLED || phase == Phase.OPENING) && raw <= 0.001f) {
-            // Overlay switch (NotificationsShade -> QuickSettingsShade) just started closing;
-            // trigger a frame immediately so prepareFrameForDraw enters Phase.CLOSING.
             exitPendingCallback = true
             stackView.invalidate()
             return true
@@ -398,8 +418,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         val h = stackView.height.toFloat()
         val d = stackView.resources.displayMetrics.density
         if (h <= 0f || edgeFadeHeaderBottomPx <= 1f) return null
-        // Smart offscreen bypass: skip 2-pass 17-tap AGSL offscreen layer completely when
-        // every visible non-pinned child sits cleanly inside the 100% sharp clear zone.
         if (
             AviumProgressiveEdgeFade.computeClearZoneBounds(
                 headerBottomPx = edgeFadeHeaderBottomPx,
@@ -416,11 +434,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             for (i in 0 until childCount) {
                 val child = stackView.getChildAt(i) ?: continue
                 if (child.visibility != View.VISIBLE) continue
-                if (child is NotificationShelf && child.alpha <= 0.01f) continue
-                if (child is ExpandableView && (child.isPinned || child.isExpandAnimationRunning)) {
-                    continue
-                }
-                val actualH = if (child is ExpandableView) child.actualHeight else child.height
+                if (host.isNotificationShelf(child) && child.alpha <= 0.01f) continue
+                if (host.isPinnedOrExpandingView(child)) continue
+                val actualH = host.getExpandableViewActualHeight(child)
                 if (actualH <= 0) continue
                 val wfY = (rowStates[child]?.yDp ?: 0f) * d
                 val topY = child.top + child.translationY + wfY
@@ -452,7 +468,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
 
     override fun populateEdgeFadeRenderPlan(
         stackView: ViewGroup,
-        outPlan: AviumEdgeFadeRenderPlan,
+        outPlan: ShadeEdgeFadeRenderPlan,
     ): Boolean {
         outPlan.reset()
         if (boundStackRef?.get() !== stackView) return false
@@ -489,11 +505,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         for (i in 0 until childCount) {
             val child = stackView.getChildAt(i) ?: continue
             if (child.visibility != View.VISIBLE) continue
-            if (child is NotificationShelf && child.alpha <= 0.01f) continue
-            if (child is ExpandableView && (child.isPinned || child.isExpandAnimationRunning)) {
-                continue
-            }
-            val actualH = if (child is ExpandableView) child.actualHeight else child.height
+            if (host.isNotificationShelf(child) && child.alpha <= 0.01f) continue
+            if (host.isPinnedOrExpandingView(child)) continue
+            val actualH = host.getExpandableViewActualHeight(child)
             if (actualH <= 0) continue
             val wfY = (rowStates[child]?.yDp ?: 0f) * d
             val topY = child.top + child.translationY + wfY
@@ -590,11 +604,9 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         val nowNanos = System.nanoTime()
         currentFrameNanos = nowNanos
         currentFrameDensity = stackView.resources.displayMetrics.density
-        val bypassed = bypProvider()
-        val lsTarget = lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN
+        val bypassed = bypProvider.get()
+        val lsTarget = lockscreenPreviewTargetProvider?.get() ?: Float.NaN
 
-        // Finish blooming or receding Lockscreen preview cards cleanly across Idle(Lockscreen)
-        // before handing back to bypassed so there is never a 1-frame snap at the end of close/cancel.
         if (
             bypassed &&
                 (phase == Phase.LOCKSCREEN_BLOOMING || phase == Phase.LOCKSCREEN_RECEDING) &&
@@ -643,10 +655,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             return
         }
 
-        // Handle Lockscreen <-> DualShade preview recession & bloom phases.
-        // Check visible notification rows (alpha > 0.06f -> smoothStep > 0.01), ignoring
-        // invisible yDp coasting or auxiliary footer/shelf tails so Lockscreen cards bloom
-        // in exact frame lockstep with the Lockscreen clock.
         val shadeRowsStillVisible =
             (phase == Phase.CLOSING && hasAnyNotificationRowAlphaAbove(0.06f)) ||
                 ((phase == Phase.OPENING || phase == Phase.OPEN_SETTLED) &&
@@ -655,7 +663,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             val enteringFromLockscreen = wasBypassed
             wasBypassed = false
             if (phase == Phase.CLOSING || phase == Phase.OPEN_SETTLED || phase == Phase.OPENING) {
-                // Shade finished fading to alpha==0 -> invisibly switch to Lockscreen layout and bloom in.
                 if (activeRowStates.isNotEmpty()) clearRowStates()
                 resetAllTransitionAlphas(stackView)
                 phase = Phase.LOCKSCREEN_BLOOMING
@@ -696,9 +703,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             return
         }
 
-        // Handoff from LOCKSCREEN_RECEDING to Shade Waterfall once reveal crosses 0.24:
-        // finish the last frames down to alpha==0 while frozen at Lockscreen_Y, then flush
-        // Shade_Y invisibly and launch Phase.OPENING without a multi-frame blank gap.
         if (phase == Phase.LOCKSCREEN_RECEDING && lsTarget.isNaN()) {
             if (lsPos > 0.12f) {
                 stepLockscreenPreview(stackView, nowNanos, target = 0f, isBloom = false, fastFlush = true)
@@ -716,7 +720,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             lastFrameNanos = 0L
             exitSettledCallback?.run()
         } else if (phase == Phase.LOCKSCREEN_BLOOMING && lsTarget.isNaN()) {
-            // User switched away from Lockscreen bloom (e.g. re-entered Shade waterfall)
             lsPos = 0f
             lsVel = 0f
             lsLayoutRestored = false
@@ -728,15 +731,15 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             exitSettledCallback?.run()
         }
 
-        val rawInput = progProvider()
-        currentFrameHunFade = hunPreRevealFadeProvider?.invoke()?.coerceIn(0f, 1f) ?: 1f
+        val rawInput = progProvider.get()
+        currentFrameHunFade = hunPreRevealFadeProvider?.get()?.coerceIn(0f, 1f) ?: 1f
 
         if (wasBypassed) {
             wasBypassed = false
             clearRowStates()
             recentlyPinnedViews.clear()
             lastFrameNanos = 0L
-            val isIdleOpen = idleOpenProvider?.invoke() == true
+            val isIdleOpen = idleOpenProvider?.get() == true
             phase =
                 when {
                     rawInput < -0.5f -> Phase.CLOSED
@@ -770,8 +773,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         val raw = if (rawInput < -0.5f) 0f else rawInput
         currentFrameRaw = raw
 
-        // Fast path: when fully open and settled with no over-pull, avoid O(N log N) sorting
-        // and rank map rebuilding on every scroll/progress draw tick.
         if (
             phase == Phase.OPEN_SETTLED &&
                 !anyRowAnimating &&
@@ -785,7 +786,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             return
         }
 
-        // Compute current visible top-to-bottom visual ranks for stack children and prune removed views.
         val targetVisible = raw > 0.001f
         activeChildrenScratch.clear()
         sortableScratch.clear()
@@ -795,8 +795,8 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                 val child = stackView.getChildAt(i) ?: continue
                 activeChildrenScratch.add(child)
                 if (child.visibility != View.VISIBLE) continue
-                if (child is NotificationShelf && child.alpha <= 0.01f) continue
-                val actualH = if (child is ExpandableView) child.actualHeight else child.height
+                if (host.isNotificationShelf(child) && child.alpha <= 0.01f) continue
+                val actualH = host.getExpandableViewActualHeight(child)
                 if (actualH <= 0) continue
                 sortableScratch.add(child)
             }
@@ -845,8 +845,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                 Phase.OPEN_SETTLED -> {
                     if (!targetVisible) {
                         phase = Phase.CLOSING
-                        // Ensure all currently visible children exist in rowStates before
-                        // collapsing so every row fades & glides out cleanly on overlay switch.
                         for (i in 0 until sortableScratch.size) {
                             val child = sortableScratch[i]
                             val freshRank = visualRowRanks[child] ?: baseRowIndex
@@ -879,9 +877,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                 }
             }
 
-            // Seed initial visible children at hidden origin on the first non-empty frame of
-            // Phase.OPENING (covers QuickSettingsShade -> NotificationsShade where NSSL may
-            // still have 0 visible children on Frame 0 before expandFraction becomes > 0).
             if (phase == Phase.OPENING && !hasSeededInitialOpeningRows && sortableScratch.isNotEmpty()) {
                 hasSeededInitialOpeningRows = true
                 for (i in 0 until sortableScratch.size) {
@@ -908,7 +903,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             sortableScratch.clear()
         }
 
-        // Keep every tracked row's stagger rank aligned with its current top-to-bottom visual position.
         for (i in 0 until activeRowStates.size) {
             val st = activeRowStates[i]
             val child = st.view ?: continue
@@ -917,7 +911,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             }
         }
 
-        // Guard against multiple dispatchDraw passes within the same frame double-stepping springs.
         val dt =
             if (lastSteppedFrameNanos == nowNanos) {
                 0f
@@ -936,7 +929,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             }
         }
 
-        val isIdleOpen = idleOpenProvider?.invoke() == true
+        val isIdleOpen = idleOpenProvider?.get() == true
         val withinOpeningGrace =
             openingStartNanos > 0L && (nowNanos - openingStartNanos) < OPENING_SEED_GRACE_NANOS
         if (
@@ -963,9 +956,8 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             lastFrameNanos = 0L
             stopFramePump()
             if (phase == Phase.CLOSING && !targetVisible) {
-                val postCloseLsTarget = lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN
+                val postCloseLsTarget = lockscreenPreviewTargetProvider?.get() ?: Float.NaN
                 if (!postCloseLsTarget.isNaN()) {
-                    // Transition directly into invisible Lockscreen handoff & bloom!
                     phase = Phase.LOCKSCREEN_BLOOMING
                     lsPos = 0f
                     lsVel = 0f
@@ -995,7 +987,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         isDrawingAppearAnimation: Boolean,
         isLaunching: Boolean,
         childActualHeight: Int,
-        outTransform: AviumNotificationWaterfallTransform,
+        outTransform: ShadeNotificationWaterfallTransform,
     ): Boolean {
         if (currentFrameBypassed || boundStackRef?.get() !== stackView) {
             return false
@@ -1025,8 +1017,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                 addRecentlyPinned(child)
                 return false
             }
-            // Gently fade & lift the floating HUN banner during initial pull-down (0 -> 0.20)
-            // before the 0.24 reveal latch unpins it cleanly into row 1 of the shade waterfall.
             removeRecentlyPinned(child)
             if (hunFade <= 0.001f) {
                 outTransform.translationYPx = 0f
@@ -1060,7 +1050,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
             val tY = AviumWaterfallPhysics.targetY(raw, r)
             st =
                 when {
-                    // Case 1: Card arrived while shade is actively collapsing -> keep hidden.
                     !targetVisible ->
                         obtainRowState(
                             view = child,
@@ -1071,9 +1060,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                             prevVisible = false,
                             launchAfterNanos = 0L,
                         )
-                    // Case 2: Card was just a floating pinned/tracked HUN entering the shade, OR
-                    // already runs its own smooth ANIMATION_TYPE_ADD appear choreography, OR
-                    // scrolled into view after the shade has already settled open.
                     wasRecentlyPinned || isDrawingAppearAnimation || phase == Phase.OPEN_SETTLED ->
                         obtainRowState(
                             view = child,
@@ -1084,8 +1070,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                             prevVisible = true,
                             launchAfterNanos = 0L,
                         )
-                    // Case 3: New card appeared during OPENING without its own ADD animation -> join
-                    // the active opening wave at its exact scheduled row timestamp so it never jumps ahead.
                     else -> {
                         val scheduledStart =
                             if (phase == Phase.OPENING && openingStartNanos > 0L) {
@@ -1134,10 +1118,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         return true
     }
 
-    /**
-     * Advances a single row's damped spring state by `dt` seconds.
-     * Returns `true` when the row is completely settled at its target.
-     */
     private fun stepRow(
         st: RowSpringState,
         frameRaw: Float,
@@ -1210,7 +1190,7 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
         val scaleOutStiffness = (245f - r * 8f).coerceAtLeast(185f)
         val alphaInStiffness = (320f - r * 10f).coerceAtLeast(240f)
         val closingToLockscreen =
-            isDismissing && !(lockscreenPreviewTargetProvider?.invoke() ?: Float.NaN).isNaN()
+            isDismissing && !(lockscreenPreviewTargetProvider?.get() ?: Float.NaN).isNaN()
         val alphaOutStiffness =
             if (closingToLockscreen) {
                 (400f - r * 12f).coerceAtLeast(310f)
@@ -1294,8 +1274,6 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
                 isBloom -> 460f
                 else -> 680f
             }
-        // Critically damped 120Hz spring guarantees monotonic lockscreen bloom/recede with zero
-        // overshoot or clamping snap across [0f, 1f].
         val c = 2f * LOCKSCREEN_SPRING_DAMPING_RATIO * sqrt(k)
         val subSteps = AviumFrameTiming.subSteps(dt)
         val subDt = dt / subSteps
@@ -1407,7 +1385,8 @@ internal class AviumNotificationWaterfallControllerImpl : AviumNotificationWater
     private fun hasAnyNotificationRowAlphaAbove(threshold: Float): Boolean {
         for (i in 0 until activeRowStates.size) {
             val st = activeRowStates[i]
-            if (st.view is ExpandableNotificationRow && st.alpha > threshold) {
+            val view = st.view
+            if (view != null && host.isExpandableNotificationRow(view) && st.alpha > threshold) {
                 return true
             }
         }

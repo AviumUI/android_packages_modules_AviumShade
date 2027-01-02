@@ -1,19 +1,28 @@
 /*
  * Copyright (C) 2026 The AviumUI Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
+
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package org.avium.systemui.shade.qs
 
-import android.os.SystemClock
+import android.content.Context
 import android.view.PointerIcon as AndroidPointerIcon
-import org.avium.systemui.shade.dagger.AviumShadeDialogServices
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +32,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,22 +53,24 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,10 +80,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -81,24 +90,22 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -117,71 +124,65 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.tanh
-import kotlinx.coroutines.flow.first
-import org.avium.motion.blur.rememberAviumDampedBlurDpState
-import org.avium.systemui.shade.motion.AviumFrameTiming
-import androidx.compose.ui.zIndex
-import com.android.compose.modifiers.height
-import com.android.systemui.common.ui.compose.PagerDots
-import com.android.systemui.compose.modifiers.sysuiResTag
-import com.android.systemui.qs.panels.ui.compose.EditTileListState
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.InactiveTileCornerRadius
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.TileArrangementPadding
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.TileHeight
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditAction
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.AVAILABLE_TILES_GRID_ALPHA
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.CurrentTilesGridPadding
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.GridBackgroundCornerRadius
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditTile
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.gridHeight
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberTileState
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.tileBackground
-import com.android.systemui.qs.panels.ui.compose.selection.InteractiveTileContainer
-import com.android.systemui.qs.panels.ui.compose.selection.MutableSelectionState
-import com.android.systemui.qs.panels.ui.compose.selection.QSDragAnchorsData
-import com.android.systemui.qs.panels.ui.compose.selection.ResizingState
-import com.android.systemui.qs.panels.ui.compose.selection.ResizingState.ResizeOperation
-import com.android.systemui.qs.panels.ui.compose.selection.ResizingState.ResizeOperation.FinalResizeOperation
-import com.android.systemui.qs.panels.ui.compose.selection.StaticTileBadge
-import com.android.systemui.qs.panels.ui.compose.selection.TileState
-import com.android.systemui.qs.panels.ui.compose.selection.rememberResizingState
-import com.android.systemui.qs.panels.ui.compose.selection.selectableTile
-import com.android.systemui.qs.panels.ui.model.TileGridCell
-import com.android.systemui.qs.pipeline.shared.TileSpec
-import com.android.systemui.qs.ui.composable.QuickSettingsShade
-import com.android.systemui.qs.panels.ui.compose.Tooltip
-import com.android.systemui.res.R
-import org.avium.systemui.shade.R as ShadeR
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.avium.motion.blur.rememberAviumDampedBlurDpState
+import org.avium.systemui.plugin.shade.ShadeEditActionListener
+import org.avium.systemui.plugin.shade.ShadeEditGridState
+import org.avium.systemui.plugin.shade.ShadeEditTileSnapshot
+import org.avium.systemui.shade.R as ShadeR
+import org.avium.systemui.shade.motion.AviumFrameTiming
+import org.avium.systemui.shade.ui.AviumDrawableIcon
+import org.avium.systemui.shade.ui.AviumTileDefaults
+import org.avium.systemui.shade.ui.AviumTooltip
+import org.avium.systemui.shade.ui.LocalAviumHostContext
+import org.avium.systemui.shade.ui.LocalAviumShadeHost
+import org.avium.systemui.shade.ui.LocalAviumSurfaceColors
 
 // ============================================================================
-// Avium Native-AOSP 2D Modular Paged Edit Mode
+// Avium Native-AOSP 2D Modular Paged Edit Mode (Self-Contained Plugin)
 // ============================================================================
 
 private const val AVIUM_WIDGET_SPEC_PREFIX = "__avium_widget_"
 
-private fun aviumWidgetTileSpec(widgetId: String): TileSpec =
-    TileSpec.create(AVIUM_WIDGET_SPEC_PREFIX + widgetId)
+internal fun aviumWidgetSpec(widgetId: String): String = AVIUM_WIDGET_SPEC_PREFIX + widgetId
 
-internal fun isAviumWidgetTileSpec(spec: TileSpec): Boolean =
-    spec.spec.startsWith(AVIUM_WIDGET_SPEC_PREFIX)
+internal fun isAviumWidgetSpec(spec: String): Boolean = spec.startsWith(AVIUM_WIDGET_SPEC_PREFIX)
 
-internal fun aviumWidgetIdFromSpec(spec: TileSpec): String? =
-    if (spec.spec.startsWith(AVIUM_WIDGET_SPEC_PREFIX)) {
-        spec.spec.removePrefix(AVIUM_WIDGET_SPEC_PREFIX)
+internal fun aviumWidgetIdFromSpec(spec: String): String? =
+    if (spec.startsWith(AVIUM_WIDGET_SPEC_PREFIX)) {
+        spec.removePrefix(AVIUM_WIDGET_SPEC_PREFIX)
     } else {
         null
     }
+
+private data class AviumEditTileColors(
+    val background: Color,
+    val iconBackground: Color,
+    val label: Color,
+    val secondaryLabel: Color,
+    val icon: Color,
+)
+
+@Composable
+private fun rememberAviumEditTileColors(): AviumEditTileColors {
+    val surfaces = LocalAviumSurfaceColors.current
+    return AviumEditTileColors(
+        background = surfaces.surfaceEffect1,
+        iconBackground = surfaces.surfaceEffect2,
+        label = MaterialTheme.colorScheme.onSurface,
+        secondaryLabel = MaterialTheme.colorScheme.onSurfaceVariant,
+        icon = MaterialTheme.colorScheme.onSurface,
+    )
+}
 
 @Composable
 private fun aviumWidgetLabel(widgetId: String): String =
@@ -201,7 +202,7 @@ private fun AviumWidgetIcon(
     when (widgetId) {
         AviumQsWidgetIds.MEDIA ->
             Icon(
-                painter = painterResource(R.drawable.ic_music_note),
+                imageVector = Icons.Rounded.MusicNote,
                 contentDescription = null,
                 tint = tint,
                 modifier = modifier,
@@ -223,7 +224,7 @@ private fun AviumWidgetIcon(
     }
 }
 
-internal fun removeAviumWidgetFromStore(context: android.content.Context, widgetId: String) {
+internal fun removeAviumWidgetFromStore(context: Context, widgetId: String) {
     val cur = AviumQsModularStore.read(context)
     val nextEntries =
         cur.entries.filterNot { it is AviumQsLayoutEntry.Widget && it.id == widgetId }
@@ -236,7 +237,7 @@ internal fun removeAviumWidgetFromStore(context: android.content.Context, widget
     )
 }
 
-internal fun removeRegularTileFromStore(context: android.content.Context, specStr: String) {
+internal fun removeRegularTileFromStore(context: Context, specStr: String) {
     val cur = AviumQsModularStore.read(context)
     val nextEntries =
         cur.entries.filterNot { it is AviumQsLayoutEntry.Tile && it.spec == specStr }
@@ -246,9 +247,16 @@ internal fun removeRegularTileFromStore(context: android.content.Context, specSt
     )
 }
 
+private fun gridHeight(
+    rows: Int,
+    tileHeight: Dp,
+    tilePadding: Dp,
+    gridPadding: Dp,
+): Dp = tileHeight * rows + tilePadding * (rows - 1).coerceAtLeast(0) + gridPadding * 2
+
 private sealed interface ModularEditItem {
     val stableKey: String
-    val selectionSpec: TileSpec
+    val selectionSpec: String
     val colSpan: Int
     val rowSpan: Int
 
@@ -258,28 +266,31 @@ private sealed interface ModularEditItem {
         override val rowSpan: Int,
     ) : ModularEditItem {
         override val stableKey: String = "w:$id"
-        override val selectionSpec: TileSpec = aviumWidgetTileSpec(id)
+        override val selectionSpec: String = aviumWidgetSpec(id)
     }
 
     data class Tile(
-        val cell: TileGridCell,
+        val tile: ShadeEditTileSnapshot,
+        val largeTilesSpan: Int,
         val overrideColSpan: Int? = null,
     ) : ModularEditItem {
-        override val stableKey: String = "t:${cell.tile.tileSpec.spec}"
-        override val selectionSpec: TileSpec = cell.tile.tileSpec
-        override val colSpan: Int = overrideColSpan ?: cell.width
+        override val stableKey: String = "t:${tile.spec}"
+        override val selectionSpec: String = tile.spec
+        override val colSpan: Int = overrideColSpan ?: if (tile.isLarge) largeTilesSpan else 1
         override val rowSpan: Int = 1
     }
 }
 
 private fun reconcileModularEditItems(
     state: AviumQsModularState,
-    tileCells: List<TileGridCell>,
+    tiles: List<ShadeEditTileSnapshot>,
     columns: Int,
+    largeTilesSpan: Int,
 ): List<ModularEditItem> {
-    val cellMap = tileCells.associateBy { it.tile.tileSpec.spec }
+    val tileMap = tiles.associateBy { it.spec }
     val seenTiles = mutableSetOf<String>()
     val result = mutableListOf<ModularEditItem>()
+    val clampedLarge = largeTilesSpan.coerceIn(1, columns.coerceAtLeast(1))
 
     for (entry in state.entries) {
         when (entry) {
@@ -295,66 +306,63 @@ private fun reconcileModularEditItems(
                 }
             }
             is AviumQsLayoutEntry.Tile -> {
-                val cell = cellMap[entry.spec]
-                if (cell != null && seenTiles.add(entry.spec)) {
-                    result.add(ModularEditItem.Tile(cell))
+                val snap = tileMap[entry.spec]
+                if (snap != null && seenTiles.add(entry.spec)) {
+                    result.add(ModularEditItem.Tile(snap, clampedLarge))
                 }
             }
         }
     }
 
-    for (cell in tileCells) {
-        if (seenTiles.add(cell.tile.tileSpec.spec)) {
-            result.add(ModularEditItem.Tile(cell))
+    for (snap in tiles) {
+        if (seenTiles.add(snap.spec)) {
+            result.add(ModularEditItem.Tile(snap, clampedLarge))
         }
     }
     return result
 }
 
 private fun commitModularEditOrder(
-    context: android.content.Context,
+    context: Context,
     items: List<ModularEditItem>,
     disabledWidgets: Set<String>,
-    onEditAction: (EditAction) -> Unit,
+    actionListener: ShadeEditActionListener,
 ) {
     val entries =
         items.map { item ->
             when (item) {
                 is ModularEditItem.Widget ->
                     AviumQsLayoutEntry.Widget(item.id, item.colSpan, item.rowSpan)
-                is ModularEditItem.Tile -> AviumQsLayoutEntry.Tile(item.cell.tile.tileSpec.spec)
+                is ModularEditItem.Tile -> AviumQsLayoutEntry.Tile(item.tile.spec)
             }
         }
     AviumQsModularStore.write(
         context,
         AviumQsModularState(entries = entries, disabledWidgets = disabledWidgets),
     )
-    val regularSpecs =
-        items.filterIsInstance<ModularEditItem.Tile>().map { it.cell.tile.tileSpec }
-    onEditAction(EditAction.SetTiles(regularSpecs))
+    val regularSpecs = items.filterIsInstance<ModularEditItem.Tile>().map { it.tile.spec }
+    actionListener.onSetTiles(regularSpecs)
 }
 
 @Composable
 internal fun ModularPagedCurrentTilesGrid(
-    listState: EditTileListState,
-    selectionState: MutableSelectionState,
-    maxRowsPerPage: Int,
-    onEditAction: (EditAction) -> Unit,
+    state: ShadeEditGridState,
 ) {
-    val context = LocalContext.current
+    val hostContext = LocalAviumHostContext.current
     val coroutineScope = rememberCoroutineScope()
     val primaryColor = MaterialTheme.colorScheme.primary
-    val edgePadding = QuickSettingsShade.Dimensions.HorizontalPadding
-    val modularState = rememberAviumQsModularState(context)
+    val edgePadding = AviumTileDefaults.HorizontalPadding
+    val modularState = rememberAviumQsModularState(hostContext)
+    val columns = state.columns.coerceAtLeast(1)
+    val largeTilesSpan = state.largeTilesSpan.coerceIn(1, columns)
+    val maxRowsPerPage = state.maxRowsPerPage.coerceAtLeast(2)
+    val selectedSpec = state.selectedSpec
+    val actionListener = state.actionListener
 
-    val tileCells =
-        remember(listState.tiles.toList()) { listState.tiles.filterIsInstance<TileGridCell>() }
     val reconciledItems =
-        remember(modularState, tileCells, listState.columns) {
-            // Wait until EditTileListState has hydrated regular tiles so Media/Brightness/Volume
-            // never mount at temporary wrong coordinates on frame 1 and then slide across the grid.
-            if (tileCells.isEmpty()) emptyList()
-            else reconcileModularEditItems(modularState, tileCells, listState.columns)
+        remember(modularState, state.tiles, columns, largeTilesSpan) {
+            if (state.tiles.isEmpty()) emptyList()
+            else reconcileModularEditItems(modularState, state.tiles, columns, largeTilesSpan)
         }
 
     var workingItems by remember { mutableStateOf(reconciledItems) }
@@ -376,8 +384,6 @@ internal fun ModularPagedCurrentTilesGrid(
         }
     }
 
-    // Persistent bounds map (pageIndex -> stableKey -> root Rect) so the outer Box outside
-    // HorizontalPager can own long-press cross-page drags without ever being disposed mid-drag.
     val pageCellBounds = remember { mutableMapOf<Int, MutableMap<String, Rect>>() }
     var activeDraggedItem by remember { mutableStateOf<ModularEditItem?>(null) }
 
@@ -389,7 +395,6 @@ internal fun ModularPagedCurrentTilesGrid(
         }
     }
 
-    val columns = listState.columns
     val packedPages =
         remember(workingItems, columns, maxRowsPerPage) {
             pack2DCells(
@@ -407,31 +412,39 @@ internal fun ModularPagedCurrentTilesGrid(
     val pageCount = (packedPages.size + if (showTrailingDragPage) 1 else 0).coerceAtLeast(1)
     val pagerState = rememberPagerState(initialPage = 0) { pageCount }
 
-    // Scroll to the page containing the newly selected item (matches native PagedCurrentTilesGrid)
-    var lastScrolledSelection by remember { mutableStateOf<TileSpec?>(null) }
-    LaunchedEffect(selectionState.selection, packedPages) {
-        val selected = selectionState.selection
-        if (selected == null || selected == lastScrolledSelection || draggingKey != null || cornerResizingKey != null) {
-            if (selected == null) lastScrolledSelection = null
+    var lastScrolledSelection by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(selectedSpec, packedPages) {
+        if (
+            selectedSpec == null ||
+                selectedSpec == lastScrolledSelection ||
+                draggingKey != null ||
+                cornerResizingKey != null
+        ) {
+            if (selectedSpec == null) lastScrolledSelection = null
             return@LaunchedEffect
         }
         val targetPage =
             packedPages.indexOfFirst { page ->
-                page.any { it.item.selectionSpec == selected }
+                page.any { it.item.selectionSpec == selectedSpec }
             }
         if (targetPage >= 0) {
-            lastScrolledSelection = selected
+            lastScrolledSelection = selectedSpec
             if (targetPage != pagerState.settledPage) {
                 coroutineScope.launch { pagerState.animateScrollToPage(targetPage) }
             }
         }
     }
 
+    val tileHeight = AviumTileDefaults.TileHeight
+    val tileArrangementPadding = AviumTileDefaults.TileArrangementPadding
+    val currentTilesGridPadding = AviumTileDefaults.CurrentTilesGridPadding
+    val gridBgCornerRadius = AviumTileDefaults.GridBackgroundCornerRadius
+
     val pageBoxHeight =
-        gridHeight(maxRowsPerPage, TileHeight, TileArrangementPadding, CurrentTilesGridPadding)
+        gridHeight(maxRowsPerPage, tileHeight, tileArrangementPadding, currentTilesGridPadding)
     val density = LocalDensity.current
-    val tileHeightPx = with(density) { TileHeight.toPx() }
-    val spacingPx = with(density) { TileArrangementPadding.toPx() }
+    val tileHeightPx = with(density) { tileHeight.toPx() }
+    val spacingPx = with(density) { tileArrangementPadding.toPx() }
     val edgeThresholdPx = with(density) { (edgePadding + 32.dp).toPx() }
     val dropOutMarginPx = with(density) { 28.dp.toPx() }
 
@@ -440,7 +453,6 @@ internal fun ModularPagedCurrentTilesGrid(
     val pageInnerOrigins = remember { mutableMapOf<Int, Offset>() }
     val pageInnerWidths = remember { mutableMapOf<Int, Float>() }
 
-    // Auto-flip page when holding dragged item near left/right edges
     val dragEdgeDir by
         remember(pagerState, draggingKey) {
             derivedStateOf {
@@ -483,10 +495,8 @@ internal fun ModularPagedCurrentTilesGrid(
         val origin = pageInnerOrigins[curPage] ?: return
         val innerW = pageInnerWidths[curPage] ?: return
         if (innerW <= 1f) return
-        // If dragged below the grid box (remove zone), don't churn order
         if (pointerRoot.y > pagerBoxPos.y + pagerBoxSize.height + dropOutMarginPx) return
 
-        // Brief cooldown prevents micro-jitter while keeping response snappy
         val nowNanos = System.nanoTime()
         if (nowNanos - lastReorderNanosRef[0] < 75_000_000L) return
 
@@ -498,7 +508,6 @@ internal fun ModularPagedCurrentTilesGrid(
         val stepX = cellW + spacingPx
         val stepY = tileHeightPx + spacingPx
 
-        // Use the visual center of the dragged card itself (not the thumb grab point)
         val cardW = dragCardSizePx.x.coerceAtLeast(cellW)
         val cardH = dragCardSizePx.y.coerceAtLeast(tileHeightPx)
         val desiredCenterX = (cardTopLeftRoot.x - origin.x) + cardW * 0.5f
@@ -545,9 +554,6 @@ internal fun ModularPagedCurrentTilesGrid(
             }
         }
 
-        // Strict hysteresis: only switch when the new simulated 2D placement is unambiguously
-        // closer (~26%+ closer in Euclidean distance) than the current placement — mathematically
-        // eliminates A <-> B ping-pong oscillation!
         val thresholdSq =
             if (currentDistSq.isInfinite()) Float.POSITIVE_INFINITY else currentDistSq * 0.55f
         if (bestList != null && bestIdx != currentIdx && bestDistSq < thresholdSq) {
@@ -559,6 +565,7 @@ internal fun ModularPagedCurrentTilesGrid(
 
     val currentWorkingItems by rememberUpdatedState(workingItems)
     val currentDisabledWidgets by rememberUpdatedState(modularState.disabledWidgets)
+    val currentActionListener by rememberUpdatedState(actionListener)
 
     fun finishDrag(draggedItem: ModularEditItem, dropRoot: Offset) {
         draggingKey = null
@@ -567,40 +574,40 @@ internal fun ModularPagedCurrentTilesGrid(
         if (droppedOutsideBottom) {
             when (draggedItem) {
                 is ModularEditItem.Widget -> {
-                    selectionState.unSelect()
+                    currentActionListener.onSelectTile(null)
                     val updated = currentWorkingItems.filterNot { it.stableKey == draggedItem.stableKey }
                     workingItems = updated
                     commitModularEditOrder(
-                        context = context,
+                        context = hostContext,
                         items = updated,
                         disabledWidgets = currentDisabledWidgets + draggedItem.id,
-                        onEditAction = onEditAction,
+                        actionListener = currentActionListener,
                     )
                 }
                 is ModularEditItem.Tile -> {
-                    if (draggedItem.cell.tile.isRemovable) {
-                        selectionState.unSelect()
+                    if (draggedItem.tile.isRemovable) {
+                        currentActionListener.onSelectTile(null)
                         val updated =
                             currentWorkingItems.filterNot { it.stableKey == draggedItem.stableKey }
                         workingItems = updated
-                        removeRegularTileFromStore(context, draggedItem.cell.tile.tileSpec.spec)
-                        onEditAction(EditAction.RemoveTile(draggedItem.cell.tile.tileSpec))
+                        removeRegularTileFromStore(hostContext, draggedItem.tile.spec)
+                        currentActionListener.onRemoveTile(draggedItem.tile.spec)
                     } else {
                         commitModularEditOrder(
-                            context,
+                            hostContext,
                             currentWorkingItems,
                             currentDisabledWidgets,
-                            onEditAction,
+                            currentActionListener,
                         )
                     }
                 }
             }
         } else {
             commitModularEditOrder(
-                context = context,
+                context = hostContext,
                 items = currentWorkingItems,
                 disabledWidgets = currentDisabledWidgets,
-                onEditAction = onEditAction,
+                actionListener = currentActionListener,
             )
         }
     }
@@ -641,7 +648,7 @@ internal fun ModularPagedCurrentTilesGrid(
                                 val hitRect = hitEntry.value
                                 activeDraggedItem = hitItem
                                 draggingKey = hitItem.stableKey
-                                selectionState.select(hitItem.selectionSpec)
+                                currentActionListener.onSelectTile(hitItem.selectionSpec)
                                 dragStartCellOrigin = hitRect.topLeft
                                 dragStartFingerRoot = fingerRoot
                                 dragFingerRoot = fingerRoot
@@ -676,7 +683,7 @@ internal fun ModularPagedCurrentTilesGrid(
         ) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxWidth().sysuiResTag("CurrentTilesGrid"),
+                modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = edgePadding),
                 pageSpacing = 12.dp,
                 userScrollEnabled = draggingKey == null && cornerResizingKey == null && pageCount > 1,
@@ -687,20 +694,20 @@ internal fun ModularPagedCurrentTilesGrid(
                 Box(
                     modifier =
                         Modifier.fillMaxWidth()
-                            .height { pageBoxHeight.roundToPx() }
+                            .height(pageBoxHeight)
                             .border(
                                 width = 2.dp,
                                 color = primaryColor,
-                                shape = RoundedCornerShape(GridBackgroundCornerRadius),
+                                shape = RoundedCornerShape(gridBgCornerRadius),
                             )
                             .drawBehind {
                                 drawRoundRect(
                                     primaryColor,
-                                    cornerRadius = CornerRadius(GridBackgroundCornerRadius.toPx()),
+                                    cornerRadius = CornerRadius(gridBgCornerRadius.toPx()),
                                     alpha = .15f,
                                 )
                             }
-                            .padding(CurrentTilesGridPadding)
+                            .padding(currentTilesGridPadding)
                             .onGloballyPositioned { coords ->
                                 pageInnerOrigins[pageIndex] = coords.positionInRoot()
                                 pageInnerWidths[pageIndex] = coords.size.width.toFloat()
@@ -708,9 +715,9 @@ internal fun ModularPagedCurrentTilesGrid(
                 ) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val totalWidthPx = constraints.maxWidth
-                        val colSpacingPx = with(density) { TileArrangementPadding.roundToPx() }
+                        val colSpacingPx = with(density) { tileArrangementPadding.roundToPx() }
                         val rowSpacingPx = colSpacingPx
-                        val rowHeightPx = with(density) { TileHeight.roundToPx() }
+                        val rowHeightPx = with(density) { tileHeight.roundToPx() }
                         val totalSpacing = colSpacingPx * (columns - 1)
                         val baseCellW = ((totalWidthPx - totalSpacing).coerceAtLeast(0)) / columns
                         val extraPx =
@@ -742,7 +749,7 @@ internal fun ModularPagedCurrentTilesGrid(
 
                                 val isDragging = draggingKey == item.stableKey
                                 val isCornerResizing = cornerResizingKey == item.stableKey
-                                val isSelected = selectionState.selection == item.selectionSpec
+                                val isSelected = selectedSpec == item.selectionSpec
 
                                 val animOffset by
                                     animateIntOffsetAsState(
@@ -750,9 +757,6 @@ internal fun ModularPagedCurrentTilesGrid(
                                         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                                         label = "edit2dOffset",
                                     )
-                                // Zero-recomposition 120Hz critically-damped width/height chase spring:
-                                // never cancels/restarts coroutines on drag events and drives size
-                                // purely in the Layout phase (0 recompositions/sec while dragging).
                                 val targetWRef = rememberUpdatedState(targetW.toFloat())
                                 val targetHRef = rememberUpdatedState(targetH.toFloat())
                                 val resizingRef = rememberUpdatedState(isCornerResizing)
@@ -908,18 +912,14 @@ internal fun ModularPagedCurrentTilesGrid(
                                         pageCellBounds[pageIndex]?.remove(item.stableKey)
                                     }
                                 }
-                                // Dragging is handled by the persistent outer Box wrapping HorizontalPager
-                                // so cross-page moves never dispose/cancel the active pointer gesture.
-                                val dragGestureModifier = Modifier
 
                                 val minBoxW = (baseCellW * 0.82f).roundToInt().coerceAtLeast(1)
                                 val minBoxH = (rowHeightPx * 0.82f).roundToInt().coerceAtLeast(1)
 
-                                // Soft reserved landing-slot ghost while dragging this card
                                 if (isDragging) {
                                     val ghostRadius =
                                         if (item is ModularEditItem.Widget) ModularTileCornerRadius
-                                        else InactiveTileCornerRadius
+                                        else AviumTileDefaults.InactiveTileCornerRadius
                                     Box(
                                         modifier =
                                             Modifier.offset { animOffset }
@@ -1008,7 +1008,6 @@ internal fun ModularPagedCurrentTilesGrid(
                                                     lastDragDeltaRef[0] != Offset.Zero &&
                                                         !dropInitialized
                                                 ) {
-                                                    // Zero 1-frame snap between release and LaunchedEffect start
                                                     translationX = lastDragDeltaRef[0].x
                                                     translationY = lastDragDeltaRef[0].y
                                                 }
@@ -1032,10 +1031,10 @@ internal fun ModularPagedCurrentTilesGrid(
                                                     list.add(curIdx - 1, moved)
                                                     workingItems = list
                                                     commitModularEditOrder(
-                                                        context,
+                                                        hostContext,
                                                         list,
                                                         currentDisabledWidgets,
-                                                        onEditAction,
+                                                        currentActionListener,
                                                     )
                                                 }
                                             }
@@ -1055,10 +1054,10 @@ internal fun ModularPagedCurrentTilesGrid(
                                                     list.add(curIdx + 1, moved)
                                                     workingItems = list
                                                     commitModularEditOrder(
-                                                        context,
+                                                        hostContext,
                                                         list,
                                                         currentDisabledWidgets,
-                                                        onEditAction,
+                                                        currentActionListener,
                                                     )
                                                 }
                                             }
@@ -1068,26 +1067,24 @@ internal fun ModularPagedCurrentTilesGrid(
                                     when (item) {
                                         is ModularEditItem.Tile -> {
                                             NativeModularRegularEditCell(
-                                                cell = item.cell,
+                                                tile = item.tile,
                                                 effectiveIsIcon = item.colSpan <= 1,
-                                                selectionState = selectionState,
-                                                largeTilesSpan = listState.largeTilesSpan,
+                                                isSelected = isSelected,
+                                                largeTilesSpan = largeTilesSpan,
                                                 baseCellWidthPx = baseCellW,
                                                 colSpacingPx = colSpacingPx,
-                                                dragModifier = dragGestureModifier,
+                                                onSelect = { spec ->
+                                                    currentActionListener.onSelectTile(spec)
+                                                },
                                                 onMoveEarlier = moveEarlierAction,
                                                 onMoveLater = moveLaterAction,
                                                 onRemove = {
-                                                    selectionState.unSelect()
+                                                    currentActionListener.onSelectTile(null)
                                                     removeRegularTileFromStore(
-                                                        context,
-                                                        item.cell.tile.tileSpec.spec,
+                                                        hostContext,
+                                                        item.tile.spec,
                                                     )
-                                                    onEditAction(
-                                                        EditAction.RemoveTile(
-                                                            item.cell.tile.tileSpec
-                                                        )
-                                                    )
+                                                    currentActionListener.onRemoveTile(item.tile.spec)
                                                 },
                                                 onStretchChange = { active, sw ->
                                                     if (active) {
@@ -1101,8 +1098,7 @@ internal fun ModularPagedCurrentTilesGrid(
                                                     }
                                                 },
                                                 onLiveSnapToIcon = { toIcon ->
-                                                    val nextSpan =
-                                                        if (toIcon) 1 else listState.largeTilesSpan
+                                                    val nextSpan = if (toIcon) 1 else largeTilesSpan
                                                     workingItems =
                                                         currentWorkingItems.map {
                                                             if (it.stableKey == item.stableKey && it is ModularEditItem.Tile) {
@@ -1113,15 +1109,11 @@ internal fun ModularPagedCurrentTilesGrid(
                                                         }
                                                 },
                                                 onCommitResizeToIcon = { toIcon ->
-                                                    val isIcon =
-                                                        item.cell.tile.tileSpec !in
-                                                            listState.largeTilesSpecs
+                                                    val isIcon = !item.tile.isLarge
                                                     if (isIcon != toIcon) {
-                                                        onEditAction(
-                                                            EditAction.ResizeTile(
-                                                                item.cell.tile.tileSpec,
-                                                                toIcon,
-                                                            )
+                                                        currentActionListener.onResizeTile(
+                                                            item.tile.spec,
+                                                            toIcon,
                                                         )
                                                     }
                                                 },
@@ -1130,12 +1122,14 @@ internal fun ModularPagedCurrentTilesGrid(
                                         is ModularEditItem.Widget -> {
                                             NativeModularWidgetEditCell(
                                                 widget = item,
-                                                selectionState = selectionState,
+                                                isSelected = isSelected,
                                                 baseCellWidthPx = baseCellW,
                                                 colSpacingPx = colSpacingPx,
                                                 rowHeightPx = rowHeightPx,
                                                 rowSpacingPx = rowSpacingPx,
-                                                dragModifier = dragGestureModifier,
+                                                onSelect = { spec ->
+                                                    currentActionListener.onSelectTile(spec)
+                                                },
                                                 onMoveEarlier = moveEarlierAction,
                                                 onMoveLater = moveLaterAction,
                                                 onStretchChange = { active, sw, sh ->
@@ -1176,24 +1170,24 @@ internal fun ModularPagedCurrentTilesGrid(
                                                         }
                                                     workingItems = updated
                                                     commitModularEditOrder(
-                                                        context,
+                                                        hostContext,
                                                         updated,
                                                         currentDisabledWidgets,
-                                                        onEditAction,
+                                                        currentActionListener,
                                                     )
                                                 },
                                                 onRemove = {
-                                                    selectionState.unSelect()
+                                                    currentActionListener.onSelectTile(null)
                                                     val updated =
                                                         currentWorkingItems.filterNot {
                                                             it.stableKey == item.stableKey
                                                         }
                                                     workingItems = updated
                                                     commitModularEditOrder(
-                                                        context,
+                                                        hostContext,
                                                         updated,
                                                         currentDisabledWidgets + item.id,
-                                                        onEditAction,
+                                                        currentActionListener,
                                                     )
                                                 },
                                             )
@@ -1209,24 +1203,26 @@ internal fun ModularPagedCurrentTilesGrid(
 
         if (pageCount > 1) {
             Spacer(Modifier.height(10.dp))
-            PagerDots(
-                pagerState = pagerState,
+            AviumFastPagerDots(
+                pageCount = pageCount,
+                scrollFractionProvider = {
+                    (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, (pageCount - 1).toFloat())
+                },
+                settledPageProvider = { pagerState.settledPage },
+                onSelectPage = { target ->
+                    coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                },
                 activeColor = MaterialTheme.colorScheme.onSurface,
                 nonActiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 modifier = Modifier.wrapContentWidth(),
                 dotSize = 7.dp,
                 spaceSize = 6.dp,
-                clickToCyclePages = true,
             )
         }
     }
 }
 
-/**
- * Progressive magnetic resistance curve: small pulls away from the currently snapped detent
- * feel firm (~25-30% follow ratio) and smoothly saturate toward [maxStretchPx] until the
- * finger crosses the snap threshold and clicks cleanly into the next size.
- */
 private fun magneticStretchPx(deltaPx: Float, maxStretchPx: Float): Int {
     if (deltaPx == 0f || maxStretchPx <= 0f) return 0
     val ratio = (abs(deltaPx) / (maxStretchPx * 3.0f)).coerceAtMost(3.5f)
@@ -1234,12 +1230,6 @@ private fun magneticStretchPx(deltaPx: Float, maxStretchPx: Float): Int {
     return (if (deltaPx >= 0f) resisted else -resisted).roundToInt()
 }
 
-/**
- * Exact same 120Hz critically-damped chase physics used by WindowBackgroundBlur
- * (kIn=72 zeta=0.98 blurring in, kOut=125 zeta=0.96 clearing out, 2x sub-stepped):
- * parks at 0% CPU when settled, chases finger pull with silky momentum, and clears
- * after a size snap with the identical organic damped tail.
- */
 @Composable
 private fun rememberDampedChaseBlurDpState(
     targetBlurDp: () -> Float,
@@ -1252,19 +1242,86 @@ private fun rememberDampedChaseBlurDpState(
         snapPeakDp = snapPeakDp,
     )
 
-/**
- * Regular 1-row EditTile cell featuring a concentric right-edge curved arc resize handle
- * with magnetic resistance, snap detent threshold, and immediate live layout reflow.
- */
+@Composable
+private fun AviumEditTileContent(
+    tile: ShadeEditTileSnapshot,
+    progress: () -> Float,
+    colors: AviumEditTileColors,
+    modifier: Modifier = Modifier,
+) {
+    val p = progress().coerceIn(0f, 1f)
+    val labelText = tile.label.toString()
+    val appNameText = tile.appName?.toString()?.takeIf { it.isNotBlank() }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (p < 0.35f) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                AviumDrawableIcon(
+                    drawable = tile.icon,
+                    contentDescription = null,
+                    tint = colors.icon,
+                    modifier = Modifier.size(AviumTileDefaults.SmallIconSize),
+                )
+            }
+        } else {
+            val labelAlpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = spacedBy(AviumTileDefaults.TileArrangementPadding),
+                modifier =
+                    Modifier.fillMaxSize()
+                        .padding(
+                            start = AviumTileDefaults.StartPadding + 6.dp,
+                            end = AviumTileDefaults.TileEndPadding,
+                        ),
+            ) {
+                AviumDrawableIcon(
+                    drawable = tile.icon,
+                    contentDescription = null,
+                    tint = colors.icon,
+                    modifier = Modifier.size(AviumTileDefaults.LargeTileIconSize),
+                )
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    modifier =
+                        Modifier.weight(1f)
+                            .padding(start = 4.dp)
+                            .graphicsLayer { alpha = labelAlpha },
+                ) {
+                    Text(
+                        text = labelText,
+                        color = colors.label,
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (appNameText != null) {
+                        Text(
+                            text = appNameText,
+                            color = colors.secondaryLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun NativeModularRegularEditCell(
-    cell: TileGridCell,
+    tile: ShadeEditTileSnapshot,
     effectiveIsIcon: Boolean,
-    selectionState: MutableSelectionState,
+    isSelected: Boolean,
     largeTilesSpan: Int,
     baseCellWidthPx: Int,
     colSpacingPx: Int,
-    dragModifier: Modifier,
+    onSelect: (String?) -> Unit,
     onMoveEarlier: (() -> Unit)?,
     onMoveLater: (() -> Unit)?,
     onRemove: () -> Unit,
@@ -1272,9 +1329,10 @@ private fun NativeModularRegularEditCell(
     onLiveSnapToIcon: (toIcon: Boolean) -> Unit,
     onCommitResizeToIcon: (toIcon: Boolean) -> Unit,
 ) {
-    val tileSpec = cell.tile.tileSpec
-    val tileState by rememberTileState(cell.tile, selectionState)
-    val resizingState = rememberResizingState(tileSpec, effectiveIsIcon)
+    val host = LocalAviumShadeHost.current
+    val hostContext = LocalAviumHostContext.current
+    val config = LocalConfiguration.current
+    val tileSpec = tile.spec
 
     val w1 = baseCellWidthPx.toFloat().coerceAtLeast(1f)
     val w2 =
@@ -1283,19 +1341,7 @@ private fun NativeModularRegularEditCell(
             .coerceAtLeast(w1 + 1f)
     val stepW = (w2 - w1).coerceAtLeast(1f)
 
-    LaunchedEffect(effectiveIsIcon, baseCellWidthPx, largeTilesSpan, colSpacingPx) {
-        if (baseCellWidthPx > 0) {
-            val curW = if (effectiveIsIcon) w1.roundToInt() else w2.roundToInt()
-            resizingState.updateAnchors(
-                QSDragAnchorsData(effectiveIsIcon, curW),
-                largeTilesSpan,
-                colSpacingPx,
-            )
-            resizingState.updateCurrentValue(effectiveIsIcon)
-        }
-    }
-
-    val colors = EditModeTileDefaults.editTileColors()
+    val colors = rememberAviumEditTileColors()
     val primary = MaterialTheme.colorScheme.primary
     val interactionSource = remember { MutableInteractionSource() }
     val haptic = LocalHapticFeedback.current
@@ -1304,6 +1350,8 @@ private fun NativeModularRegularEditCell(
     val maxStretchPx = with(density) { 22.dp.toPx() }
 
     val currentIsIcon by rememberUpdatedState(effectiveIsIcon)
+    val currentIsSelected by rememberUpdatedState(isSelected)
+    val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnStretchChange by rememberUpdatedState(onStretchChange)
     val currentOnLiveSnap by rememberUpdatedState(onLiveSnapToIcon)
     val currentOnCommit by rememberUpdatedState(onCommitResizeToIcon)
@@ -1324,22 +1372,22 @@ private fun NativeModularRegularEditCell(
         snapBlurPulse += 1
     }
 
-    val isSelected = tileState == TileState.Selected || isArcDragging
-    val showBorder = isSelected || tileState == TileState.Placeable
-    val borderAlpha by animateFloatAsState(if (showBorder) 1f else 0f, label = "regularBorderAlpha")
+    val effectiveSelected = isSelected || isArcDragging
+    val borderAlpha by
+        animateFloatAsState(if (effectiveSelected) 1f else 0f, label = "regularBorderAlpha")
     val arcStrokeDp by
         animateDpAsState(
             targetValue =
                 when {
                     isArcDragging -> 4.5.dp
-                    isSelected -> 3.8.dp
+                    effectiveSelected -> 3.8.dp
                     else -> 2.8.dp
                 },
             label = "regularArcStroke",
         )
     val arcAlpha by
         animateFloatAsState(
-            targetValue = if (isSelected) 1f else 0.42f,
+            targetValue = if (effectiveSelected) 1f else 0.42f,
             label = "regularArcAlpha",
         )
     val animEditProgress by
@@ -1368,85 +1416,83 @@ private fun NativeModularRegularEditCell(
                     var resizeEnded = false
 
                     try {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change =
-                            event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change =
+                                event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
 
-                        if (!change.pressed) {
+                            if (!change.pressed) {
+                                if (locked) {
+                                    change.consume()
+                                    resizeEnded = true
+                                    isArcDragging = false
+                                    pullBlurProgress = 0f
+                                    currentOnStretchChange(false, 0)
+                                    if (curSnappedIcon != initialIcon) {
+                                        currentOnCommit(curSnappedIcon)
+                                    }
+                                } else if (
+                                    !rejected &&
+                                        !change.isConsumed &&
+                                        (change.uptimeMillis - downTimeMs) <
+                                            viewConfig.longPressTimeoutMillis
+                                ) {
+                                    change.consume()
+                                    currentOnSelect(tileSpec)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    triggerSnapClarify()
+                                    currentOnLiveSnap(!initialIcon)
+                                    currentOnCommit(!initialIcon)
+                                }
+                                break
+                            }
+
+                            if (!locked && change.isConsumed) {
+                                rejected = true
+                                continue
+                            }
+
+                            val fingerRoot = handleOriginRef[0] + change.position
+                            val totalDx = fingerRoot.x - startFingerRoot.x
+                            val totalDy = fingerRoot.y - startFingerRoot.y
+
+                            if (!locked && !rejected) {
+                                if (hypot(totalDx.toDouble(), totalDy.toDouble()) >= slop) {
+                                    locked = true
+                                    isArcDragging = true
+                                    currentOnSelect(tileSpec)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    change.consume()
+                                }
+                            }
+
                             if (locked) {
                                 change.consume()
-                                resizeEnded = true
-                                isArcDragging = false
-                                pullBlurProgress = 0f
-                                currentOnStretchChange(false, 0)
-                                if (curSnappedIcon != initialIcon) {
-                                    currentOnCommit(curSnappedIcon)
+                                val dx = fingerRoot.x - detentFingerX
+                                val shouldSnapToLarge = curSnappedIcon && dx >= snapThreshold
+                                val shouldSnapToIcon = !curSnappedIcon && dx <= -snapThreshold
+
+                                if (shouldSnapToLarge || shouldSnapToIcon) {
+                                    curSnappedIcon = !curSnappedIcon
+                                    detentFingerX = fingerRoot.x
+                                    pullBlurProgress = 0f
+                                    triggerSnapClarify()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnLiveSnap(curSnappedIcon)
+                                    currentOnStretchChange(true, 0)
+                                } else {
+                                    val canPullThisWay =
+                                        (curSnappedIcon && dx > 0f) || (!curSnappedIcon && dx < 0f)
+                                    val sw = if (canPullThisWay) magneticStretchPx(dx, maxStretchPx) else 0
+                                    pullBlurProgress =
+                                        if (canPullThisWay) (abs(dx) / snapThreshold).coerceIn(0f, 1f)
+                                        else 0f
+                                    currentOnStretchChange(true, sw)
                                 }
-                            } else if (
-                                !rejected &&
-                                    !change.isConsumed &&
-                                    (change.uptimeMillis - downTimeMs) <
-                                        viewConfig.longPressTimeoutMillis
-                            ) {
-                                // Clean tap on right curved arc: select & toggle 1x1 <-> 2x1
-                                change.consume()
-                                selectionState.select(tileSpec)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                triggerSnapClarify()
-                                currentOnLiveSnap(!initialIcon)
-                                currentOnCommit(!initialIcon)
-                            }
-                            break
-                        }
-
-                        if (!locked && change.isConsumed) {
-                            rejected = true
-                            continue
-                        }
-
-                        val fingerRoot = handleOriginRef[0] + change.position
-                        val totalDx = fingerRoot.x - startFingerRoot.x
-                        val totalDy = fingerRoot.y - startFingerRoot.y
-
-                        if (!locked && !rejected) {
-                            if (hypot(totalDx.toDouble(), totalDy.toDouble()) >= slop) {
-                                locked = true
-                                isArcDragging = true
-                                selectionState.select(tileSpec)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                change.consume()
                             }
                         }
-
-                        if (locked) {
-                            change.consume()
-                            val dx = fingerRoot.x - detentFingerX
-                            val shouldSnapToLarge = curSnappedIcon && dx >= snapThreshold
-                            val shouldSnapToIcon = !curSnappedIcon && dx <= -snapThreshold
-
-                            if (shouldSnapToLarge || shouldSnapToIcon) {
-                                curSnappedIcon = !curSnappedIcon
-                                detentFingerX = fingerRoot.x
-                                pullBlurProgress = 0f
-                                triggerSnapClarify()
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                // Snap IMMEDIATELY -> real-time layout reflow while finger is down!
-                                currentOnLiveSnap(curSnappedIcon)
-                                currentOnStretchChange(true, 0)
-                            } else {
-                                // Magnetic pull resistance only toward valid resize direction; solid stop at bounds
-                                val canPullThisWay = (curSnappedIcon && dx > 0f) || (!curSnappedIcon && dx < 0f)
-                                val sw = if (canPullThisWay) magneticStretchPx(dx, maxStretchPx) else 0
-                                pullBlurProgress =
-                                    if (canPullThisWay) (abs(dx) / snapThreshold).coerceIn(0f, 1f)
-                                    else 0f
-                                currentOnStretchChange(true, sw)
-                            }
-                        }
-                    }
                     } finally {
                         if (locked && !resizeEnded) {
                             resizeEnded = true
@@ -1472,19 +1518,16 @@ private fun NativeModularRegularEditCell(
     }
 
     val borderWidthDp = 2.dp
-    val cornerRadiusDp = InactiveTileCornerRadius
-    val context = LocalContext.current
-    val tileLabel = cell.tile.label.text
-    val selectLabel = stringResource(R.string.accessibility_qs_edit_select)
-    val unselectLabel = stringResource(R.string.accessibility_qs_edit_unselect)
+    val cornerRadiusDp = AviumTileDefaults.InactiveTileCornerRadius
+    val tileShape = RoundedCornerShape(cornerRadiusDp)
+    val tileLabel = tile.label.toString()
+    val selectLabel =
+        remember(host, config) { host.getHostString("accessibility_qs_edit_select", "Select") }
+    val unselectLabel =
+        remember(host, config) { host.getHostString("accessibility_qs_edit_unselect", "Unselect") }
     val moveEarlierLabel = stringResource(ShadeR.string.avium_qs_edit_move_earlier)
     val moveLaterLabel = stringResource(ShadeR.string.avium_qs_edit_move_later)
-    val toggleSizeLabel =
-        stringResource(
-            if (effectiveIsIcon) R.string.accessibility_qs_edit_increase_tile_size_action
-            else R.string.accessibility_qs_edit_decrease_tile_size_action,
-            tileLabel,
-        )
+    val toggleSizeLabel = stringResource(ShadeR.string.avium_qs_edit_cycle_size)
     val removeLabel = stringResource(ShadeR.string.avium_qs_edit_remove_item, tileLabel)
     val resizeHandleLabel = stringResource(ShadeR.string.avium_qs_edit_resize_handle, tileLabel)
     val selectedStateLabel = stringResource(ShadeR.string.avium_qs_edit_selected_state)
@@ -1495,180 +1538,178 @@ private fun NativeModularRegularEditCell(
             1,
         )
     val horizontalResizeCursor =
-        remember(context) {
+        remember(hostContext) {
             PointerIcon(
                 AndroidPointerIcon.getSystemIcon(
-                    context,
+                    hostContext,
                     AndroidPointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW,
                 )
             )
         }
 
-    Tooltip(text = tileLabel, enabled = !isArcDragging) { tooltipMod ->
-    Box(
-        modifier =
-            tooltipMod
-                .fillMaxSize()
-                .pointerHoverIcon(PointerIcon.Hand)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = tileLabel
-                    selected = isSelected
-                    stateDescription =
-                        if (isSelected) "$selectedStateLabel, $sizeDesc" else sizeDesc
-                    val actions = mutableListOf<CustomAccessibilityAction>()
-                    actions.add(
-                        CustomAccessibilityAction(if (isSelected) unselectLabel else selectLabel) {
-                            if (isSelected) selectionState.unSelect()
-                            else selectionState.select(tileSpec)
-                            true
-                        }
-                    )
-                    actions.add(
-                        CustomAccessibilityAction(toggleSizeLabel) {
-                            val nextIcon = !currentIsIcon
-                            currentOnLiveSnap(nextIcon)
-                            currentOnCommit(nextIcon)
-                            true
-                        }
-                    )
-                    if (onMoveEarlier != null) {
-                        actions.add(
-                            CustomAccessibilityAction(moveEarlierLabel) {
-                                onMoveEarlier()
-                                true
-                            }
-                        )
-                    }
-                    if (onMoveLater != null) {
-                        actions.add(
-                            CustomAccessibilityAction(moveLaterLabel) {
-                                onMoveLater()
-                                true
-                            }
-                        )
-                    }
-                    actions.add(
-                        CustomAccessibilityAction(removeLabel) {
-                            onRemove()
-                            true
-                        }
-                    )
-                    customActions = actions
-                }
-                .drawWithContent {
-                    drawContent()
-                    if (borderAlpha > 0.001f) {
-                        val bw = borderWidthDp.toPx()
-                        val outerCr =
-                            cornerRadiusDp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
-                        val strokeCr = (outerCr - bw / 2f).coerceAtLeast(0f)
-                        drawRoundRect(
-                            brush = SolidColor(primary),
-                            cornerRadius = CornerRadius(strokeCr, strokeCr),
-                            topLeft = Offset(bw / 2f, bw / 2f),
-                            size = Size(size.width - bw, size.height - bw),
-                            style = Stroke(bw),
-                            alpha = borderAlpha,
-                        )
-                    }
-                }
-    ) {
+    AviumTooltip(text = tileLabel, enabled = !isArcDragging) { tooltipMod ->
         Box(
             modifier =
-                Modifier.fillMaxSize()
-                    .indication(
-                        interactionSource = interactionSource,
-                        indication =
-                            ripple(focusRingShape = RoundedCornerShape(InactiveTileCornerRadius)),
-                    )
-                    .then(dragModifier)
-                    .tileBackground(
-                        cornerRadius = InactiveTileCornerRadius,
-                        color = { colors.background },
-                    )
-                    .selectableTile(tileSpec, selectionState)
+                tooltipMod
+                    .fillMaxSize()
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = tileLabel
+                        selected = effectiveSelected
+                        stateDescription =
+                            if (effectiveSelected) "$selectedStateLabel, $sizeDesc" else sizeDesc
+                        val actions = mutableListOf<CustomAccessibilityAction>()
+                        actions.add(
+                            CustomAccessibilityAction(if (effectiveSelected) unselectLabel else selectLabel) {
+                                currentOnSelect(if (currentIsSelected) null else tileSpec)
+                                true
+                            }
+                        )
+                        actions.add(
+                            CustomAccessibilityAction(toggleSizeLabel) {
+                                val nextIcon = !currentIsIcon
+                                currentOnLiveSnap(nextIcon)
+                                currentOnCommit(nextIcon)
+                                true
+                            }
+                        )
+                        if (onMoveEarlier != null) {
+                            actions.add(
+                                CustomAccessibilityAction(moveEarlierLabel) {
+                                    onMoveEarlier()
+                                    true
+                                }
+                            )
+                        }
+                        if (onMoveLater != null) {
+                            actions.add(
+                                CustomAccessibilityAction(moveLaterLabel) {
+                                    onMoveLater()
+                                    true
+                                }
+                            )
+                        }
+                        if (tile.isRemovable) {
+                            actions.add(
+                                CustomAccessibilityAction(removeLabel) {
+                                    onRemove()
+                                    true
+                                }
+                            )
+                        }
+                        customActions = actions
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        if (borderAlpha > 0.001f) {
+                            val bw = borderWidthDp.toPx()
+                            val outerCr =
+                                cornerRadiusDp.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+                            val strokeCr = (outerCr - bw / 2f).coerceAtLeast(0f)
+                            drawRoundRect(
+                                brush = SolidColor(primary),
+                                cornerRadius = CornerRadius(strokeCr, strokeCr),
+                                topLeft = Offset(bw / 2f, bw / 2f),
+                                size = Size(size.width - bw, size.height - bw),
+                                style = Stroke(bw),
+                                alpha = borderAlpha,
+                            )
+                        }
+                    }
         ) {
             Box(
                 modifier =
                     Modifier.fillMaxSize()
-                        .graphicsLayer {
-                            val blurDp = dampedBlurState.floatValue
-                            val blurPx = (blurDp * this.density).coerceAtLeast(0f)
-                            renderEffect =
-                                if (blurPx >= 0.5f) {
-                                    BlurEffect(blurPx, blurPx, TileMode.Decal)
-                                } else {
-                                    null
-                                }
-                            alpha = 1f - (blurDp / 12f).coerceIn(0f, 1f) * 0.20f
+                        .clip(tileShape)
+                        .background(colors.background, tileShape)
+                        .indication(
+                            interactionSource = interactionSource,
+                            indication = ripple(focusRingShape = tileShape),
+                        )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                        ) {
+                            currentOnSelect(if (currentIsSelected) null else tileSpec)
                         }
             ) {
-                EditTile(
-                    tile = cell.tile,
-                    state = resizingState,
-                    progress = { animEditProgress },
-                    colors = colors,
+                Box(
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .graphicsLayer {
+                                val blurDp = dampedBlurState.floatValue
+                                val blurPx = (blurDp * this.density).coerceAtLeast(0f)
+                                renderEffect =
+                                    if (blurPx >= 0.5f) {
+                                        BlurEffect(blurPx, blurPx, TileMode.Decal)
+                                    } else {
+                                        null
+                                    }
+                                alpha = 1f - (blurDp / 12f).coerceIn(0f, 1f) * 0.20f
+                            }
+                ) {
+                    AviumEditTileContent(
+                        tile = tile,
+                        progress = { animEditProgress },
+                        colors = colors,
+                    )
+                }
+
+                Box(
+                    modifier =
+                        Modifier.align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .size(
+                                width = if (effectiveIsIcon) 28.dp else 40.dp,
+                                height = AviumTileDefaults.TileHeight,
+                            )
+                            .pointerHoverIcon(horizontalResizeCursor)
+                            .semantics {
+                                contentDescription = resizeHandleLabel
+                                role = Role.Button
+                            }
+                            .systemGestureExclusion()
+                            .then(rightArcDragModifier)
+                            .drawBehind {
+                                val outerR =
+                                    cornerRadiusDp.toPx().coerceAtMost(size.height / 2f)
+                                val inset = 7.dp.toPx()
+                                val arcR = (outerR - inset).coerceAtLeast(8.dp.toPx())
+                                val diameter = arcR * 2f
+                                val topLeft =
+                                    Offset(
+                                        x = size.width - inset - diameter,
+                                        y = size.height / 2f - arcR,
+                                    )
+                                drawArc(
+                                    color = primary.copy(alpha = arcAlpha),
+                                    startAngle = -20f,
+                                    sweepAngle = 40f,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = Size(diameter, diameter),
+                                    style =
+                                        Stroke(
+                                            width = arcStrokeDp.toPx(),
+                                            cap = StrokeCap.Round,
+                                        ),
+                                )
+                            }
                 )
             }
-
-            // Concentric right-edge curved arc resize handle (centered at 0 deg / 3 o'clock)
-            Box(
-                modifier =
-                    Modifier.align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .size(width = if (effectiveIsIcon) 28.dp else 40.dp, height = TileHeight)
-                        .pointerHoverIcon(horizontalResizeCursor)
-                        .semantics {
-                            contentDescription = resizeHandleLabel
-                            role = Role.Button
-                        }
-                        .systemGestureExclusion()
-                        .then(rightArcDragModifier)
-                        .drawBehind {
-                            val outerR =
-                                cornerRadiusDp.toPx().coerceAtMost(size.height / 2f)
-                            val inset = 7.dp.toPx()
-                            val arcR = (outerR - inset).coerceAtLeast(8.dp.toPx())
-                            val diameter = arcR * 2f
-                            val topLeft =
-                                Offset(
-                                    x = size.width - inset - diameter,
-                                    y = size.height / 2f - arcR,
-                                )
-                            drawArc(
-                                color = primary.copy(alpha = arcAlpha),
-                                startAngle = -20f,
-                                sweepAngle = 40f,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = Size(diameter, diameter),
-                                style =
-                                    Stroke(
-                                        width = arcStrokeDp.toPx(),
-                                        cap = StrokeCap.Round,
-                                    ),
-                            )
-                        }
-            )
         }
-    }
     }
 }
 
-/**
- * Modular widget edit cell for Media / Brightness / Volume featuring a concentric curved arc
- * resize handle tucked cleanly inside the bottom-right rounded corner, with magnetic pull
- * resistance, detent snap thresholds, and immediate live layout reflow while dragging.
- */
 @Composable
 private fun NativeModularWidgetEditCell(
     widget: ModularEditItem.Widget,
-    selectionState: MutableSelectionState,
+    isSelected: Boolean,
     baseCellWidthPx: Int,
     colSpacingPx: Int,
     rowHeightPx: Int,
     rowSpacingPx: Int,
-    dragModifier: Modifier,
+    onSelect: (String?) -> Unit,
     onMoveEarlier: (() -> Unit)?,
     onMoveLater: (() -> Unit)?,
     onStretchChange: (active: Boolean, stretchW: Int, stretchH: Int) -> Unit,
@@ -1676,17 +1717,12 @@ private fun NativeModularWidgetEditCell(
     onCommitResize: (Int, Int) -> Unit,
     onRemove: () -> Unit,
 ) {
+    val host = LocalAviumShadeHost.current
+    val hostContext = LocalAviumHostContext.current
+    val config = LocalConfiguration.current
     val widgetSpec = widget.selectionSpec
-    val tileState =
-        when {
-            selectionState.placementEnabled && selectionState.selection == widgetSpec ->
-                TileState.Placeable
-            selectionState.placementEnabled -> TileState.GreyedOut
-            selectionState.selection == widgetSpec -> TileState.Selected
-            else -> TileState.None
-        }
 
-    val colors = EditModeTileDefaults.editTileColors()
+    val colors = rememberAviumEditTileColors()
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val interactionSource = remember { MutableInteractionSource() }
@@ -1697,6 +1733,8 @@ private fun NativeModularWidgetEditCell(
     val maxStretchH = with(density) { 18.dp.toPx() }
 
     val currentWidget by rememberUpdatedState(widget)
+    val currentIsSelected by rememberUpdatedState(isSelected)
+    val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnStretchChange by rememberUpdatedState(onStretchChange)
     val currentOnLiveSnap by rememberUpdatedState(onLiveSnapSize)
     val currentOnCommit by rememberUpdatedState(onCommitResize)
@@ -1717,29 +1755,27 @@ private fun NativeModularWidgetEditCell(
         snapBlurPulse += 1
     }
 
-    val isSelected = tileState == TileState.Selected || isCornerDragging
-    val showBorder = isSelected || tileState == TileState.Placeable
-    val borderAlpha by animateFloatAsState(if (showBorder) 1f else 0f, label = "modularBorderAlpha")
+    val effectiveSelected = isSelected || isCornerDragging
+    val borderAlpha by
+        animateFloatAsState(if (effectiveSelected) 1f else 0f, label = "modularBorderAlpha")
     val arcStrokeDp by
         animateDpAsState(
             targetValue =
                 when {
                     isCornerDragging -> 4.5.dp
-                    isSelected -> 3.8.dp
+                    effectiveSelected -> 3.8.dp
                     else -> 3.dp
                 },
             label = "cornerArcStroke",
         )
 
     val isVertical = widget.rowSpan > widget.colSpan
-
-    // Keep high contrast on both dark primary fill (1x2 sliders) and light card surface (Media / 2x1 / 4x1).
     val handleOverPrimaryFill = widget.id != AviumQsWidgetIds.MEDIA && isVertical
     val arcColor =
         if (handleOverPrimaryFill) {
-            onPrimary.copy(alpha = if (isSelected) 0.96f else 0.72f)
+            onPrimary.copy(alpha = if (effectiveSelected) 0.96f else 0.72f)
         } else {
-            primary.copy(alpha = if (isSelected) 1f else 0.62f)
+            primary.copy(alpha = if (effectiveSelected) 1f else 0.62f)
         }
 
     fun wForCols(cols: Int): Float =
@@ -1771,118 +1807,114 @@ private fun NativeModularWidgetEditCell(
                     var resizeEnded = false
 
                     try {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change =
-                            event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change =
+                                event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
 
-                        if (!change.pressed) {
-                            change.consume()
-                            if (locked) {
-                                resizeEnded = true
-                                isCornerDragging = false
-                                pullBlurProgress = 0f
-                                currentOnStretchChange(false, 0, 0)
-                                if (curCols != initialCols || curRows != initialRows) {
-                                    currentOnCommit(curCols, curRows)
-                                }
-                            } else {
-                                // Clean tap on curved corner arc: select & cycle size immediately
-                                selectionState.select(wInit.selectionSpec)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                triggerSnapClarify()
-                                val (nextCol, nextRow) =
-                                    AviumQsWidgetIds.nextSize(wInit.id, initialCols, initialRows)
-                                currentOnCommit(nextCol, nextRow)
-                            }
-                            break
-                        }
-
-                        val fingerRoot = handleOriginRef[0] + change.position
-                        val totalDx = fingerRoot.x - startFingerRoot.x
-                        val totalDy = fingerRoot.y - startFingerRoot.y
-
-                        if (!locked) {
-                            if (hypot(totalDx.toDouble(), totalDy.toDouble()) >= slop) {
-                                locked = true
-                                isCornerDragging = true
-                                selectionState.select(wInit.selectionSpec)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (!change.pressed) {
                                 change.consume()
-                            }
-                        }
-
-                        if (locked) {
-                            change.consume()
-                            val dx = fingerRoot.x - detentFingerRoot.x
-                            val dy = fingerRoot.y - detentFingerRoot.y
-
-                            val nextTarget: Pair<Int, Int>? =
-                                if (wInit.id == AviumQsWidgetIds.MEDIA) {
-                                    val thresh24 = step24 * 0.48f
-                                    when {
-                                        curCols <= 2 && dx >= thresh24 -> 4 to 2
-                                        curCols >= 4 && dx <= -thresh24 -> 2 to 2
-                                        else -> null
+                                if (locked) {
+                                    resizeEnded = true
+                                    isCornerDragging = false
+                                    pullBlurProgress = 0f
+                                    currentOnStretchChange(false, 0, 0)
+                                    if (curCols != initialCols || curRows != initialRows) {
+                                        currentOnCommit(curCols, curRows)
                                     }
                                 } else {
-                                    // Brightness / Volume: 1x2 <-> 2x1 <-> 4x1 magnetic detent thresholds
-                                    val thresh12 = step12 * 0.56f
-                                    val thresh24 = step24 * 0.46f
-                                    val threshH = stepH * 0.54f
-                                    when {
-                                        curCols == 1 && curRows == 2 && dx >= thresh12 -> 2 to 1
-                                        curCols == 2 && curRows == 1 && dx >= thresh24 -> 4 to 1
-                                        curCols == 2 && curRows == 1 &&
-                                            (dx <= -thresh12 || dy >= threshH) -> 1 to 2
-                                        curCols == 4 && curRows == 1 && dx <= -thresh24 -> 2 to 1
-                                        else -> null
-                                    }
+                                    currentOnSelect(wInit.selectionSpec)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    triggerSnapClarify()
+                                    val (nextCol, nextRow) =
+                                        AviumQsWidgetIds.nextSize(wInit.id, initialCols, initialRows)
+                                    currentOnCommit(nextCol, nextRow)
                                 }
+                                break
+                            }
 
-                            if (nextTarget != null) {
-                                curCols = nextTarget.first
-                                curRows = nextTarget.second
-                                detentFingerRoot = fingerRoot
-                                pullBlurProgress = 0f
-                                triggerSnapClarify()
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                // Snap IMMEDIATELY -> real-time 2D grid reflow while finger stays down!
-                                currentOnLiveSnap(curCols, curRows)
-                                currentOnStretchChange(true, 0, 0)
-                            } else {
-                                // Firm magnetic pull resistance only toward valid resize directions; solid stop at bounds
-                                val canGrowX =
-                                    (wInit.id == AviumQsWidgetIds.MEDIA && curCols <= 2) ||
-                                        (wInit.id != AviumQsWidgetIds.MEDIA && curCols < 4)
-                                val canShrinkX =
-                                    (wInit.id == AviumQsWidgetIds.MEDIA && curCols >= 4) ||
-                                        (wInit.id != AviumQsWidgetIds.MEDIA && curCols > 1)
-                                val validX = (dx > 0f && canGrowX) || (dx < 0f && canShrinkX)
-                                val sw = if (validX) magneticStretchPx(dx, maxStretchW) else 0
-                                val canGrowY = wInit.id != AviumQsWidgetIds.MEDIA && curRows == 1
-                                val canShrinkY = wInit.id != AviumQsWidgetIds.MEDIA && curRows == 2
-                                val validY = (dy > 0f && canGrowY) || (dy < 0f && canShrinkY)
-                                val sh = if (validY) magneticStretchPx(dy, maxStretchH) else 0
+                            val fingerRoot = handleOriginRef[0] + change.position
+                            val totalDx = fingerRoot.x - startFingerRoot.x
+                            val totalDy = fingerRoot.y - startFingerRoot.y
 
-                                val xThresh =
-                                    if (wInit.id == AviumQsWidgetIds.MEDIA) step24 * 0.48f
-                                    else if (curCols == 1 || (curCols == 2 && dx < 0f)) step12 * 0.56f
-                                    else step24 * 0.46f
-                                val px = if (validX) (abs(dx) / xThresh).coerceIn(0f, 1f) else 0f
-                                val py =
-                                    if (validY && curCols == 2 && curRows == 1 && dy > 0f) {
-                                        (abs(dy) / (stepH * 0.54f)).coerceIn(0f, 1f)
+                            if (!locked) {
+                                if (hypot(totalDx.toDouble(), totalDy.toDouble()) >= slop) {
+                                    locked = true
+                                    isCornerDragging = true
+                                    currentOnSelect(wInit.selectionSpec)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    change.consume()
+                                }
+                            }
+
+                            if (locked) {
+                                change.consume()
+                                val dx = fingerRoot.x - detentFingerRoot.x
+                                val dy = fingerRoot.y - detentFingerRoot.y
+
+                                val nextTarget: Pair<Int, Int>? =
+                                    if (wInit.id == AviumQsWidgetIds.MEDIA) {
+                                        val thresh24 = step24 * 0.48f
+                                        when {
+                                            curCols <= 2 && dx >= thresh24 -> 4 to 2
+                                            curCols >= 4 && dx <= -thresh24 -> 2 to 2
+                                            else -> null
+                                        }
                                     } else {
-                                        0f
+                                        val thresh12 = step12 * 0.56f
+                                        val thresh24 = step24 * 0.46f
+                                        val threshH = stepH * 0.54f
+                                        when {
+                                            curCols == 1 && curRows == 2 && dx >= thresh12 -> 2 to 1
+                                            curCols == 2 && curRows == 1 && dx >= thresh24 -> 4 to 1
+                                            curCols == 2 && curRows == 1 &&
+                                                (dx <= -thresh12 || dy >= threshH) -> 1 to 2
+                                            curCols == 4 && curRows == 1 && dx <= -thresh24 -> 2 to 1
+                                            else -> null
+                                        }
                                     }
-                                pullBlurProgress = maxOf(px, py)
-                                currentOnStretchChange(true, sw, sh)
+
+                                if (nextTarget != null) {
+                                    curCols = nextTarget.first
+                                    curRows = nextTarget.second
+                                    detentFingerRoot = fingerRoot
+                                    pullBlurProgress = 0f
+                                    triggerSnapClarify()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnLiveSnap(curCols, curRows)
+                                    currentOnStretchChange(true, 0, 0)
+                                } else {
+                                    val canGrowX =
+                                        (wInit.id == AviumQsWidgetIds.MEDIA && curCols <= 2) ||
+                                            (wInit.id != AviumQsWidgetIds.MEDIA && curCols < 4)
+                                    val canShrinkX =
+                                        (wInit.id == AviumQsWidgetIds.MEDIA && curCols >= 4) ||
+                                            (wInit.id != AviumQsWidgetIds.MEDIA && curCols > 1)
+                                    val validX = (dx > 0f && canGrowX) || (dx < 0f && canShrinkX)
+                                    val sw = if (validX) magneticStretchPx(dx, maxStretchW) else 0
+                                    val canGrowY = wInit.id != AviumQsWidgetIds.MEDIA && curRows == 1
+                                    val canShrinkY = wInit.id != AviumQsWidgetIds.MEDIA && curRows == 2
+                                    val validY = (dy > 0f && canGrowY) || (dy < 0f && canShrinkY)
+                                    val sh = if (validY) magneticStretchPx(dy, maxStretchH) else 0
+
+                                    val xThresh =
+                                        if (wInit.id == AviumQsWidgetIds.MEDIA) step24 * 0.48f
+                                        else if (curCols == 1 || (curCols == 2 && dx < 0f)) step12 * 0.56f
+                                        else step24 * 0.46f
+                                    val px = if (validX) (abs(dx) / xThresh).coerceIn(0f, 1f) else 0f
+                                    val py =
+                                        if (validY && curCols == 2 && curRows == 1 && dy > 0f) {
+                                            (abs(dy) / (stepH * 0.54f)).coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
+                                    pullBlurProgress = maxOf(px, py)
+                                    currentOnStretchChange(true, sw, sh)
+                                }
                             }
                         }
-                    }
                     } finally {
                         if (locked && !resizeEnded) {
                             resizeEnded = true
@@ -1908,14 +1940,13 @@ private fun NativeModularWidgetEditCell(
     }
 
     val borderWidthDp = 2.dp
-
     val widgetShape = RoundedCornerShape(ModularTileCornerRadius)
-
     val isMediaWidget = widget.id == AviumQsWidgetIds.MEDIA
-    val context = LocalContext.current
     val widgetLabel = aviumWidgetLabel(widget.id)
-    val selectLabel = stringResource(R.string.accessibility_qs_edit_select)
-    val unselectLabel = stringResource(R.string.accessibility_qs_edit_unselect)
+    val selectLabel =
+        remember(host, config) { host.getHostString("accessibility_qs_edit_select", "Select") }
+    val unselectLabel =
+        remember(host, config) { host.getHostString("accessibility_qs_edit_unselect", "Unselect") }
     val moveEarlierLabel = stringResource(ShadeR.string.avium_qs_edit_move_earlier)
     val moveLaterLabel = stringResource(ShadeR.string.avium_qs_edit_move_later)
     val cycleSizeLabel = stringResource(ShadeR.string.avium_qs_edit_cycle_size)
@@ -1925,294 +1956,299 @@ private fun NativeModularWidgetEditCell(
     val sizeDesc =
         stringResource(ShadeR.string.avium_qs_edit_size_format, widget.colSpan, widget.rowSpan)
     val cornerResizeCursor =
-        remember(context) {
+        remember(hostContext) {
             PointerIcon(
                 AndroidPointerIcon.getSystemIcon(
-                    context,
+                    hostContext,
                     AndroidPointerIcon.TYPE_TOP_LEFT_DIAGONAL_DOUBLE_ARROW,
                 )
             )
         }
 
-    Tooltip(text = widgetLabel, enabled = !isCornerDragging) { tooltipMod ->
-    Box(
-        modifier =
-            tooltipMod
-                .fillMaxSize()
-                .clip(widgetShape)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = widgetLabel
-                    selected = isSelected
-                    stateDescription =
-                        if (isSelected) "$selectedStateLabel, $sizeDesc" else sizeDesc
-                    val actions = mutableListOf<CustomAccessibilityAction>()
-                    actions.add(
-                        CustomAccessibilityAction(if (isSelected) unselectLabel else selectLabel) {
-                            if (isSelected) selectionState.unSelect()
-                            else selectionState.select(widgetSpec)
-                            true
-                        }
-                    )
-                    val allowedSizes = AviumQsWidgetIds.allowedSizes(widget.id)
-                    if (allowedSizes.size > 1) {
-                        actions.add(
-                            CustomAccessibilityAction(cycleSizeLabel) {
-                                val cur = currentWidget
-                                val idx =
-                                    allowedSizes.indexOfFirst {
-                                        it.first == cur.colSpan && it.second == cur.rowSpan
-                                    }
-                                val (nc, nr) = allowedSizes[(idx + 1) % allowedSizes.size]
-                                currentOnLiveSnap(nc, nr)
-                                currentOnCommit(nc, nr)
-                                true
-                            }
-                        )
-                    }
-                    if (onMoveEarlier != null) {
-                        actions.add(
-                            CustomAccessibilityAction(moveEarlierLabel) {
-                                onMoveEarlier()
-                                true
-                            }
-                        )
-                    }
-                    if (onMoveLater != null) {
-                        actions.add(
-                            CustomAccessibilityAction(moveLaterLabel) {
-                                onMoveLater()
-                                true
-                            }
-                        )
-                    }
-                    actions.add(
-                        CustomAccessibilityAction(removeLabel) {
-                            onRemove()
-                            true
-                        }
-                    )
-                    customActions = actions
-                }
-                .then(
-                    if (isMediaWidget) {
-                        Modifier
-                    } else {
-                        Modifier.indication(
-                                interactionSource = interactionSource,
-                                indication = ripple(focusRingShape = widgetShape),
-                            )
-                            .then(dragModifier)
-                            .selectableTile(widgetSpec, selectionState)
-                    }
-                )
-                .drawWithContent {
-                    drawContent()
-                    if (borderAlpha > 0.001f) {
-                        val bw = borderWidthDp.toPx()
-                        val outerCr =
-                            ModularTileCornerRadius.toPx()
-                                .coerceAtMost(minOf(size.width, size.height) / 2f)
-                        val strokeCr = (outerCr - bw / 2f).coerceAtLeast(0f)
-                        drawRoundRect(
-                            brush = SolidColor(primary),
-                            cornerRadius = CornerRadius(strokeCr, strokeCr),
-                            topLeft = Offset(bw / 2f, bw / 2f),
-                            size = Size(size.width - bw, size.height - bw),
-                            style = Stroke(bw),
-                            alpha = borderAlpha,
-                        )
-                    }
-                }
-    ) {
+    AviumTooltip(text = widgetLabel, enabled = !isCornerDragging) { tooltipMod ->
         Box(
             modifier =
-                Modifier.fillMaxSize()
+                tooltipMod
+                    .fillMaxSize()
+                    .clip(widgetShape)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = widgetLabel
+                        selected = effectiveSelected
+                        stateDescription =
+                            if (effectiveSelected) "$selectedStateLabel, $sizeDesc" else sizeDesc
+                        val actions = mutableListOf<CustomAccessibilityAction>()
+                        actions.add(
+                            CustomAccessibilityAction(if (effectiveSelected) unselectLabel else selectLabel) {
+                                currentOnSelect(if (currentIsSelected) null else widgetSpec)
+                                true
+                            }
+                        )
+                        val allowedSizes = AviumQsWidgetIds.allowedSizes(widget.id)
+                        if (allowedSizes.size > 1) {
+                            actions.add(
+                                CustomAccessibilityAction(cycleSizeLabel) {
+                                    val cur = currentWidget
+                                    val idx =
+                                        allowedSizes.indexOfFirst {
+                                            it.first == cur.colSpan && it.second == cur.rowSpan
+                                        }
+                                    val (nc, nr) = allowedSizes[(idx + 1) % allowedSizes.size]
+                                    currentOnLiveSnap(nc, nr)
+                                    currentOnCommit(nc, nr)
+                                    true
+                                }
+                            )
+                        }
+                        if (onMoveEarlier != null) {
+                            actions.add(
+                                CustomAccessibilityAction(moveEarlierLabel) {
+                                    onMoveEarlier()
+                                    true
+                                }
+                            )
+                        }
+                        if (onMoveLater != null) {
+                            actions.add(
+                                CustomAccessibilityAction(moveLaterLabel) {
+                                    onMoveLater()
+                                    true
+                                }
+                            )
+                        }
+                        actions.add(
+                            CustomAccessibilityAction(removeLabel) {
+                                onRemove()
+                                true
+                            }
+                        )
+                        customActions = actions
+                    }
                     .then(
-                        if (widget.id == AviumQsWidgetIds.MEDIA) {
-                            Modifier.background(colors.background)
-                        } else {
+                        if (isMediaWidget) {
                             Modifier
+                        } else {
+                            Modifier.indication(
+                                    interactionSource = interactionSource,
+                                    indication = ripple(focusRingShape = widgetShape),
+                                )
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                ) {
+                                    currentOnSelect(if (currentIsSelected) null else widgetSpec)
+                                }
                         }
                     )
+                    .drawWithContent {
+                        drawContent()
+                        if (borderAlpha > 0.001f) {
+                            val bw = borderWidthDp.toPx()
+                            val outerCr =
+                                ModularTileCornerRadius.toPx()
+                                    .coerceAtMost(minOf(size.width, size.height) / 2f)
+                            val strokeCr = (outerCr - bw / 2f).coerceAtLeast(0f)
+                            drawRoundRect(
+                                brush = SolidColor(primary),
+                                cornerRadius = CornerRadius(strokeCr, strokeCr),
+                                topLeft = Offset(bw / 2f, bw / 2f),
+                                size = Size(size.width - bw, size.height - bw),
+                                style = Stroke(bw),
+                                alpha = borderAlpha,
+                            )
+                        }
+                    }
         ) {
-            val blurTileMode =
-                if (widget.id == AviumQsWidgetIds.MEDIA) TileMode.Decal else TileMode.Clamp
             Box(
                 modifier =
                     Modifier.fillMaxSize()
-                        .graphicsLayer {
-                            val blurDp = dampedBlurState.floatValue
-                            val blurPx = (blurDp * this.density).coerceAtLeast(0f)
-                            renderEffect =
-                                if (blurPx >= 0.5f) {
-                                    BlurEffect(blurPx, blurPx, blurTileMode)
-                                } else {
-                                    null
-                                }
-                        }
+                        .then(
+                            if (widget.id == AviumQsWidgetIds.MEDIA) {
+                                Modifier.background(colors.background)
+                            } else {
+                                Modifier
+                            }
+                        )
             ) {
-            when (widget.id) {
-                AviumQsWidgetIds.MEDIA -> {
-                    val mediaFactory = AviumShadeDialogServices.mediaViewModelFactory
-                    if (mediaFactory != null) {
-                        AviumQsMediaTile(
-                            colSpan = widget.colSpan,
-                            rowSpan = widget.rowSpan,
-                            mediaViewModelFactory = mediaFactory,
-                            onDismissed = {},
-                            onOpenMusicApp = {},
-                            isEditPreview = true,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        AviumIdleMediaTile(
-                            isWide = widget.colSpan >= 4,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-                AviumQsWidgetIds.BRIGHTNESS,
-                AviumQsWidgetIds.VOLUME -> {
-                    val fillFraction =
-                        if (widget.id == AviumQsWidgetIds.BRIGHTNESS) 0.66f else 0.50f
-                    // Non-overlapping track + fill split prevents light track AA bleed under dark fill
-                    if (isVertical) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Box(
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .weight(1f - fillFraction)
-                                        .background(colors.background)
-                            )
-                            Box(
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .weight(fillFraction)
-                                        .background(primary)
-                            )
-                        }
-                    } else {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            Box(
-                                modifier =
-                                    Modifier.fillMaxHeight()
-                                        .weight(fillFraction)
-                                        .background(primary)
-                            )
-                            Box(
-                                modifier =
-                                    Modifier.fillMaxHeight()
-                                        .weight(1f - fillFraction)
-                                        .background(colors.background)
-                            )
-                        }
-                    }
-                    if (isVertical) {
-                        AviumWidgetIcon(
-                            widgetId = widget.id,
-                            tint = onPrimary,
-                            modifier =
-                                Modifier.align(Alignment.BottomCenter)
-                                    .padding(bottom = 14.dp)
-                                    .size(22.dp),
-                        )
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = spacedBy(8.dp),
-                            modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
-                        ) {
-                            AviumWidgetIcon(
-                                widgetId = widget.id,
-                                tint = onPrimary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = aviumWidgetLabel(widget.id),
-                                color = onPrimary,
-                                style = MaterialTheme.typography.labelLargeEmphasized,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-
-            }
-
-            // Sibling touch overlay for live Media preview so Edit Mode selection & drag-reorder
-            // capture all touches without leaking clicks/scrubs into AOSP's Media composable.
-            if (isMediaWidget) {
+                val blurTileMode =
+                    if (widget.id == AviumQsWidgetIds.MEDIA) TileMode.Decal else TileMode.Clamp
                 Box(
                     modifier =
                         Modifier.fillMaxSize()
-                            .indication(
-                                interactionSource = interactionSource,
-                                indication = ripple(focusRingShape = widgetShape),
+                            .graphicsLayer {
+                                val blurDp = dampedBlurState.floatValue
+                                val blurPx = (blurDp * this.density).coerceAtLeast(0f)
+                                renderEffect =
+                                    if (blurPx >= 0.5f) {
+                                        BlurEffect(blurPx, blurPx, blurTileMode)
+                                    } else {
+                                        null
+                                    }
+                            }
+                ) {
+                    when (widget.id) {
+                        AviumQsWidgetIds.MEDIA -> {
+                            AviumQsMediaTile(
+                                colSpan = widget.colSpan,
+                                rowSpan = widget.rowSpan,
+                                onDismissed = {},
+                                onOpenMusicApp = {},
+                                isEditPreview = true,
+                                modifier = Modifier.fillMaxSize(),
                             )
-                            .then(dragModifier)
-                            .selectableTile(widgetSpec, selectionState)
+                        }
+                        AviumQsWidgetIds.BRIGHTNESS,
+                        AviumQsWidgetIds.VOLUME -> {
+                            val fillFraction =
+                                if (widget.id == AviumQsWidgetIds.BRIGHTNESS) 0.66f else 0.50f
+                            if (isVertical) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier =
+                                            Modifier.fillMaxWidth()
+                                                .weight(1f - fillFraction)
+                                                .background(colors.background)
+                                    )
+                                    Box(
+                                        modifier =
+                                            Modifier.fillMaxWidth()
+                                                .weight(fillFraction)
+                                                .background(primary)
+                                    )
+                                }
+                            } else {
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier =
+                                            Modifier.fillMaxHeight()
+                                                .weight(fillFraction)
+                                                .background(primary)
+                                    )
+                                    Box(
+                                        modifier =
+                                            Modifier.fillMaxHeight()
+                                                .weight(1f - fillFraction)
+                                                .background(colors.background)
+                                    )
+                                }
+                            }
+                            if (isVertical) {
+                                AviumWidgetIcon(
+                                    widgetId = widget.id,
+                                    tint = onPrimary,
+                                    modifier =
+                                        Modifier.align(Alignment.BottomCenter)
+                                            .padding(bottom = 14.dp)
+                                            .size(22.dp),
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = spacedBy(8.dp),
+                                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
+                                ) {
+                                    AviumWidgetIcon(
+                                        widgetId = widget.id,
+                                        tint = onPrimary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = aviumWidgetLabel(widget.id),
+                                        color = onPrimary,
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isMediaWidget) {
+                    Box(
+                        modifier =
+                            Modifier.fillMaxSize()
+                                .indication(
+                                    interactionSource = interactionSource,
+                                    indication = ripple(focusRingShape = widgetShape),
+                                )
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                ) {
+                                    currentOnSelect(if (currentIsSelected) null else widgetSpec)
+                                }
+                    )
+                }
+
+                Box(
+                    modifier =
+                        Modifier.align(Alignment.BottomEnd)
+                            .size(52.dp)
+                            .pointerHoverIcon(cornerResizeCursor)
+                            .semantics {
+                                contentDescription = resizeHandleLabel
+                                role = Role.Button
+                            }
+                            .systemGestureExclusion()
+                            .then(cornerDragModifier)
+                            .drawBehind {
+                                val outerR = ModularTileCornerRadius.toPx()
+                                val inset = 7.dp.toPx()
+                                val arcR = (outerR - inset).coerceAtLeast(8.dp.toPx())
+                                val diameter = arcR * 2f
+                                val topLeft =
+                                    Offset(
+                                        x = size.width - inset - diameter,
+                                        y = size.height - inset - diameter,
+                                    )
+                                drawArc(
+                                    color = arcColor,
+                                    startAngle = 14f,
+                                    sweepAngle = 62f,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = Size(diameter, diameter),
+                                    style =
+                                        Stroke(
+                                            width = arcStrokeDp.toPx(),
+                                            cap = StrokeCap.Round,
+                                        ),
+                                )
+                            }
                 )
             }
-
-            // Concentric curved corner arc resize handle tucked inside the bottom-right corner
-            Box(
-                modifier =
-                    Modifier.align(Alignment.BottomEnd)
-                        .size(52.dp)
-                        .pointerHoverIcon(cornerResizeCursor)
-                        .semantics {
-                            contentDescription = resizeHandleLabel
-                            role = Role.Button
-                        }
-                        .systemGestureExclusion()
-                        .then(cornerDragModifier)
-                        .drawBehind {
-                            val outerR = ModularTileCornerRadius.toPx()
-                            val inset = 7.dp.toPx()
-                            val arcR = (outerR - inset).coerceAtLeast(8.dp.toPx())
-                            val diameter = arcR * 2f
-                            val topLeft =
-                                Offset(
-                                    x = size.width - inset - diameter,
-                                    y = size.height - inset - diameter,
-                                )
-                            drawArc(
-                                color = arcColor,
-                                startAngle = 14f,
-                                sweepAngle = 62f,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = Size(diameter, diameter),
-                                style =
-                                    Stroke(
-                                        width = arcStrokeDp.toPx(),
-                                        cap = StrokeCap.Round,
-                                    ),
-                            )
-                        }
-            )
         }
-    }
     }
 }
 
 /**
- * Native AOSP AvailableTileGrid category card for Media / Brightness / Volume:
- * matches stock AvailableTileGrid visuals 1:1 (dimmed 0.38f when already added,
- * full opacity + top-end circular '+' StaticTileBadge when removed).
+ * Available modular widgets category card for Media / Brightness / Volume:
+ * dimmed 0.38f when already added, full opacity + top-end circular '+' badge when removed.
  */
 @Composable
 internal fun AviumNativeAvailableWidgetsCard(
     columns: Int,
-    selectionState: MutableSelectionState,
+    @Suppress("UNUSED_PARAMETER") selectedSpec: String?,
+    actionListener: ShadeEditActionListener,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val modularState = rememberAviumQsModularState(context)
-    val colors = EditModeTileDefaults.editTileColors()
+    val host = LocalAviumShadeHost.current
+    val hostContext = LocalAviumHostContext.current
+    val config = LocalConfiguration.current
+    val modularState = rememberAviumQsModularState(hostContext)
+    val colors = rememberAviumEditTileColors()
+    val currentActionListener by rememberUpdatedState(actionListener)
+
+    val addActionFormat =
+        remember(host, config) {
+            host.getHostString("accessibility_qs_edit_named_tile_add_action", "Add %1\$s")
+        }
+    val alreadyAddedLabel =
+        remember(host, config) {
+            host.getHostString("accessibility_qs_edit_tile_already_added", "Already added")
+        }
 
     Column(
         verticalArrangement = spacedBy(16.dp),
@@ -2221,8 +2257,8 @@ internal fun AviumNativeAvailableWidgetsCard(
                 .fillMaxWidth()
                 .background(
                     brush = SolidColor(MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(GridBackgroundCornerRadius),
-                    alpha = AVAILABLE_TILES_GRID_ALPHA,
+                    shape = RoundedCornerShape(AviumTileDefaults.GridBackgroundCornerRadius),
+                    alpha = AviumTileDefaults.AvailableTilesGridAlpha,
                 )
                 .padding(16.dp),
     ) {
@@ -2235,7 +2271,7 @@ internal fun AviumNativeAvailableWidgetsCard(
                     .semantics(mergeDescendants = true) { heading() },
         ) {
             Icon(
-                painter = painterResource(R.drawable.ic_tuner),
+                imageVector = Icons.Rounded.Tune,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(20.dp),
@@ -2248,19 +2284,17 @@ internal fun AviumNativeAvailableWidgetsCard(
         }
 
         Row(
-            horizontalArrangement = spacedBy(TileArrangementPadding),
+            horizontalArrangement = spacedBy(AviumTileDefaults.TileArrangementPadding),
             modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
         ) {
             AviumQsWidgetIds.ALL.forEach { widgetId ->
                 val isCurrent = widgetId !in modularState.disabledWidgets
-                val alpha by animateFloatAsState(if (isCurrent) .38f else 1f)
+                val alpha by animateFloatAsState(if (isCurrent) .38f else 1f, label = "availWidgetAlpha")
                 val label = aviumWidgetLabel(widgetId)
                 val addActionLabel =
-                    stringResource(R.string.accessibility_qs_edit_named_tile_add_action, label)
-                val alreadyAddedLabel =
-                    stringResource(R.string.accessibility_qs_edit_tile_already_added)
+                    runCatching { String.format(addActionFormat, label) }.getOrDefault("Add $label")
                 val onAdd: () -> Unit = {
-                    val latest = AviumQsModularStore.currentState(context)
+                    val latest = AviumQsModularStore.currentState(hostContext)
                     if (widgetId in latest.disabledWidgets) {
                         val (dc, dr) = AviumQsWidgetIds.defaultSize(widgetId)
                         val filteredEntries =
@@ -2270,20 +2304,21 @@ internal fun AviumNativeAvailableWidgetsCard(
                         val nextEntries =
                             listOf(AviumQsLayoutEntry.Widget(widgetId, dc, dr)) + filteredEntries
                         AviumQsModularStore.write(
-                            context,
+                            hostContext,
                             AviumQsModularState(
                                 entries = nextEntries,
                                 disabledWidgets = latest.disabledWidgets - widgetId,
                             ),
                         )
-                        selectionState.select(aviumWidgetTileSpec(widgetId))
+                        currentActionListener.onSelectTile(aviumWidgetSpec(widgetId))
                     }
                 }
                 val interactionSource = remember { MutableInteractionSource() }
+                val tileShape = RoundedCornerShape(AviumTileDefaults.InactiveTileCornerRadius)
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = spacedBy(CommonTileDefaults.StartPadding, Alignment.Top),
+                    verticalArrangement = spacedBy(AviumTileDefaults.StartPadding, Alignment.Top),
                     modifier =
                         Modifier.weight(1f)
                             .fillMaxHeight()
@@ -2295,50 +2330,61 @@ internal fun AviumNativeAvailableWidgetsCard(
                                 }
                             },
                 ) {
-                    Tooltip(text = label) { tooltipMod ->
-                    Box(tooltipMod.fillMaxWidth().height(TileHeight)) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier =
-                                Modifier.fillMaxSize()
-                                    .then(
-                                        if (!isCurrent) Modifier.pointerHoverIcon(PointerIcon.Hand)
-                                        else Modifier
-                                    )
-                                    .tileBackground(cornerRadius = InactiveTileCornerRadius) {
-                                        colors.background
-                                    }
-                                    .indication(
-                                        interactionSource = interactionSource,
-                                        indication =
-                                            ripple(
-                                                focusRingShape =
-                                                    RoundedCornerShape(InactiveTileCornerRadius)
-                                            ),
-                                    )
-                                    .clickable(
-                                        interactionSource = interactionSource,
-                                        indication = null,
-                                        enabled = !isCurrent,
-                                        role = Role.Button,
-                                        onClickLabel = addActionLabel,
-                                        onClick = onAdd,
-                                    ),
-                        ) {
-                            AviumWidgetIcon(
-                                widgetId = widgetId,
-                                tint = colors.icon,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
+                    AviumTooltip(text = label) { tooltipMod ->
+                        Box(tooltipMod.fillMaxWidth().height(AviumTileDefaults.TileHeight)) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier =
+                                    Modifier.fillMaxSize()
+                                        .then(
+                                            if (!isCurrent) Modifier.pointerHoverIcon(PointerIcon.Hand)
+                                            else Modifier
+                                        )
+                                        .clip(tileShape)
+                                        .background(colors.background, tileShape)
+                                        .indication(
+                                            interactionSource = interactionSource,
+                                            indication = ripple(focusRingShape = tileShape),
+                                        )
+                                        .clickable(
+                                            interactionSource = interactionSource,
+                                            indication = null,
+                                            enabled = !isCurrent,
+                                            role = Role.Button,
+                                            onClickLabel = addActionLabel,
+                                            onClick = onAdd,
+                                        ),
+                            ) {
+                                AviumWidgetIcon(
+                                    widgetId = widgetId,
+                                    tint = colors.icon,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
 
-                        StaticTileBadge(
-                            icon = Icons.Default.Add,
-                            contentDescription = addActionLabel,
-                            enabled = !isCurrent,
-                            onClick = onAdd,
-                        )
-                    }
+                            if (!isCurrent) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier =
+                                        Modifier.align(Alignment.TopEnd)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = addActionLabel,
+                                                onClick = onAdd,
+                                            ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = addActionLabel,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Box(Modifier.fillMaxSize()) {
@@ -2361,4 +2407,3 @@ internal fun AviumNativeAvailableWidgetsCard(
         }
     }
 }
-

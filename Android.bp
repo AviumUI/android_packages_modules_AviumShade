@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
 android_library {
-    name: "AviumShade",
-    defaults: ["SystemUI_compile_dagger"],
+    name: "AviumShadePluginLib",
     manifest: "AndroidManifest.xml",
     platform_apis: true,
     use_resource_processor: true,
@@ -27,23 +30,14 @@ android_library {
         "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
         "-P plugin:androidx.compose.compiler.plugins.kotlin:sourceInformation=true",
     ],
-    static_libs: [
-        "AviumBlurMotionCompose",
-        "androidx.compose.runtime_runtime",
-    ],
     libs: [
-        "SystemUI-core",
-        "SystemUI-res",
-        "PlatformComposeCore",
-        "PlatformComposeSceneTransitionLayout",
-        "PlatformAnimationLib",
-        "SystemUIPluginLib",
-        "SystemUISharedLib",
-        "SystemUICommon",
-        "SystemUILogLib",
-        "SystemUILogCoreLib",
-        "SystemUI-shared-utils",
-        "SettingsLib",
+        "avium-sysui-plugin-api",
+    ],
+    static_libs: [
+        "AviumBlurMotionCore",
+        "AviumBlurMotionCompose",
+        "androidx.activity_activity",
+        "androidx.activity_activity-compose",
         "androidx.annotation_annotation",
         "androidx.compose.animation_animation",
         "androidx.compose.animation_animation-core",
@@ -52,6 +46,8 @@ android_library {
         "androidx.compose.material3_material3",
         "androidx.compose.material_material-icons-core",
         "androidx.compose.material_material-icons-extended",
+        "androidx.compose.runtime_runtime",
+        "androidx.compose.runtime_runtime-saveable",
         "androidx.compose.ui_ui",
         "androidx.compose.ui_ui-geometry",
         "androidx.compose.ui_ui-graphics",
@@ -61,13 +57,34 @@ android_library {
         "androidx.lifecycle_lifecycle-common",
         "androidx.lifecycle_lifecycle-runtime",
         "androidx.lifecycle_lifecycle-runtime-compose",
-        "dagger2",
-        "jsr330",
+        "androidx.savedstate_savedstate",
+        "kotlin-stdlib",
         "kotlinx_coroutines",
         "kotlinx_coroutines_android",
     ],
-    visibility: [
-        "//frameworks/base/packages/SystemUI:__subpackages__",
-        "//packages/apps/AviumSystemUI:__subpackages__",
+}
+
+// Optional standalone Shade plugin APK for independent local iteration.
+// Production builds bundle both Island and Shade into unified AviumUiPlugin.apk.
+android_app {
+    name: "AviumShadePlugin",
+    manifest: "AndroidManifest.xml",
+    system_ext_specific: true,
+    privileged: true,
+    certificate: "platform",
+    platform_apis: true,
+    use_embedded_native_libs: true,
+    use_resource_processor: true,
+    dxflags: ["--multi-dex"],
+    libs: [
+        "avium-sysui-plugin-api",
     ],
+    static_libs: [
+        "AviumShadePluginLib",
+    ],
+    optimize: {
+        enabled: true,
+        shrink_resources: false,
+        proguard_flags_files: ["proguard.flags"],
+    },
 }

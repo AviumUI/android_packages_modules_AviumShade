@@ -1,4 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.avium.systemui.shade">
+    package="org.avium.systemui.shade"
+    android:versionCode="17020000"
+    android:versionName="17.2.0">
+
+    <uses-permission android:name="com.android.systemui.permission.PLUGIN" />
+
+    <application
+        android:allowBackup="false"
+        android:extractNativeLibs="false">
+        <service
+            android:name=".AviumShadePluginImpl"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.avium.systemui.action.PLUGIN_AVIUM_SHADE" />
+            </intent-filter>
+            <meta-data
+                android:name="org.avium.systemui.plugin.API_VERSION"
+                android:value="1" />
+        </service>
+    </application>
 </manifest>

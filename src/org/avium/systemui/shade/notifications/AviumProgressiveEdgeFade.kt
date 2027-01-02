@@ -17,52 +17,7 @@
 package org.avium.systemui.shade.notifications
 
 import android.graphics.RenderEffect
-import android.view.Display
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import org.avium.motion.blur.AviumProgressiveBlur
-
-/**
- * Hosts the Notification Shade foreground chrome (Editorial Header + bottom M3 Clear-All button)
- * inside `SceneWindowRootView` directly above `SharedNotificationContainer` (`NSSL`) so scrolling
- * notification cards and media physically pass underneath the carrier, status icons, clock, and
- * action buttons without ever overlapping or intercepting header/button clicks.
- *
- * Scoped per `displayId` so multi-display setups never overwrite each other.
- */
-internal object AviumNotificationForegroundHost {
-    private val contentByDisplay = mutableStateMapOf<Int, (@Composable BoxScope.() -> Unit)?>()
-
-    fun setContent(displayId: Int = Display.DEFAULT_DISPLAY, value: (@Composable BoxScope.() -> Unit)?) {
-        if (value == null) {
-            contentByDisplay.remove(displayId)
-        } else {
-            contentByDisplay[displayId] = value
-        }
-    }
-
-    @Composable
-    fun Render(
-        onHasContentChanged: (Boolean) -> Unit,
-        modifier: Modifier = Modifier,
-    ) {
-        val displayId = LocalView.current.display?.displayId ?: Display.DEFAULT_DISPLAY
-        val current = contentByDisplay[displayId]
-        val hasContent = current != null
-        LaunchedEffect(hasContent) { onHasContentChanged(hasContent) }
-        if (current != null) {
-            Box(modifier = modifier.fillMaxSize()) {
-                current()
-            }
-        }
-    }
-}
 
 /**
  * Notification Shade wrapper around the system-wide [AviumProgressiveBlur] multi-level continuous
